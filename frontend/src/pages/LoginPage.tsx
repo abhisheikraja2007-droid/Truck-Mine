@@ -3,6 +3,14 @@ import { useNavigate } from "react-router-dom";
 import { Activity, Lock, User } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 
+const QUICK_ROLES = [
+  { label: "Administrator", username: "admin", password: "Admin@12345" },
+  { label: "Fleet Manager", username: "manager", password: "Manager@12345" },
+  { label: "Dispatcher", username: "dispatcher", password: "Dispatch@12345" },
+  { label: "Viewer", username: "viewer", password: "Viewer@12345" },
+  { label: "Driver (TRK-101)", username: "driver101", password: "Driver@12345" },
+];
+
 export const LoginPage: React.FC = () => {
   const { login } = useAuth();
   const navigate = useNavigate();
@@ -17,6 +25,21 @@ export const LoginPage: React.FC = () => {
     setSubmitting(true);
     try {
       await login(username, password);
+      navigate("/");
+    } catch (err: any) {
+      setError(err.message || "Authentication failed.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleQuickLogin = async (u: string, p: string) => {
+    setUsername(u);
+    setPassword(p);
+    setError(null);
+    setSubmitting(true);
+    try {
+      await login(u, p);
       navigate("/");
     } catch (err: any) {
       setError(err.message || "Authentication failed.");
@@ -84,8 +107,23 @@ export const LoginPage: React.FC = () => {
           </button>
         </form>
 
-        <div className="mt-6 pt-4 border-t border-slate-200 text-xs text-slate-500">
-          Authorized users only. Contact the fleet administrator for account access.
+        <div className="mt-6 pt-4 border-t border-cream-300 space-y-2.5">
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-navy-600">
+            Quick Sign-In by Role
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {QUICK_ROLES.map((role) => (
+              <button
+                key={role.username}
+                type="button"
+                disabled={submitting}
+                onClick={() => handleQuickLogin(role.username, role.password)}
+                className="px-2.5 py-1.5 rounded-lg bg-cream-100 hover:bg-cream-200 border border-cream-300 text-xs font-medium text-navy-900 transition-colors disabled:opacity-60"
+              >
+                {role.label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
     </div>

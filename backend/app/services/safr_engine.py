@@ -4,7 +4,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from sqlalchemy.orm import Session
 
 from app.core.security import record_audit_log
-from app.models.equipment import Excavator, Truck
+from app.models.equipment import DumpSite, Excavator, Truck
 from app.models.optimization import (
     AssignmentHistory,
     DispatchApproval,
@@ -22,7 +22,7 @@ from app.services.cost_engine import (
     compute_cost_matrix,
 )
 from app.services.intersection import schedule_intersection_reservations
-from app.services.optimizer import solve_cp_sat_allocation
+from app.services.optimizer import solve_coupled_cp_sat_allocation, solve_cp_sat_allocation
 from app.services.routing_engine import RoadNetworkRouter
 
 
@@ -112,6 +112,7 @@ def run_safr_reoptimization(
     start_ts = time.perf_counter()
     trucks = db.query(Truck).filter(Truck.is_active == True).all()
     excavators = db.query(Excavator).filter(Excavator.is_active == True).all()
+    dump_sites = db.query(DumpSite).filter(DumpSite.is_active == True).all()
     truck_map = {t.id: t for t in trucks}
 
     evaluations, _ = compute_cost_matrix(trucks, excavators, params, db)
@@ -134,12 +135,14 @@ def run_safr_reoptimization(
     expansion_reason: Optional[str] = None
 
     if not force_expand:
-        restricted_result = solve_cp_sat_allocation(
+        restricted_result, evaluations = solve_coupled_cp_sat_allocation(
+            db=db,
             trucks=trucks,
             excavators=excavators,
-            evaluations=evaluations,
+            params=params,
             fixed_assignments=fixed_assignments,
-            timeout_sec=params.optimization_timeout_sec,
+            initial_evaluations=evaluations,
+            dump_sites=dump_sites,
         )
     else:
         restricted_result = {"status": "infeasible", "explanation": "Manual expansion requested."}
@@ -168,12 +171,14 @@ def run_safr_reoptimization(
 
     final_result = restricted_result
     if needs_expansion:
-        expanded_result = solve_cp_sat_allocation(
+        expanded_result, evaluations = solve_coupled_cp_sat_allocation(
+            db=db,
             trucks=trucks,
             excavators=excavators,
-            evaluations=evaluations,
+            params=params,
             fixed_assignments=None,
-            timeout_sec=params.optimization_timeout_sec,
+            initial_evaluations=evaluations,
+            dump_sites=dump_sites,
         )
         if expanded_result["status"] == "completed":
             final_result = expanded_result
@@ -223,6 +228,10 @@ def run_safr_reoptimization(
                 fuel_diff += new_ev.fuel_liters - old_ev.fuel_liters
 
     duration_ms = round((time.perf_counter() - start_ts) * 1000, 2)
+    advisory_violations = []
+    if final_result.get("grade_blend_deviation") and final_result.get("grade_blend_message"):
+        advisory_violations.append(final_result["grade_blend_message"])
+
     run = OptimizationRun(
         run_type="safr_reallocation",
         solver_used=final_result["solver"],
@@ -240,6 +249,7 @@ def run_safr_reoptimization(
         expected_travel_diff_min=round(travel_diff, 2),
         estimated_fuel_impact_liters=round(fuel_diff, 2),
         execution_duration_ms=duration_ms,
+        constraint_violations=advisory_violations,
         approval_status="Pending",
     )
     db.add(run)
@@ -625,6 +635,7 @@ def evaluate_and_auto_apply_reallocation(
     # 2. Compare proposed objective vs current operational allocation (including reassignment penalties)
     trucks = db.query(Truck).filter(Truck.is_active == True).all()
     excavators = db.query(Excavator).filter(Excavator.is_active == True).all()
+    dump_sites = db.query(DumpSite).filter(DumpSite.is_active == True).all()
     evals, _ = compute_cost_matrix(trucks, excavators, params, db)
 
     has_invalid_current = any(
@@ -633,6 +644,33 @@ def evaluate_and_auto_apply_reallocation(
         or not evals[(rec.truck_id, rec.previous_excavator_id)].feasible
         for rec in recommendations
     )
+
+    exc_map = {e.id: e for e in excavators}
+    truck_map = {t.id: t for t in trucks}
+
+    def _grade_deviation(assign_pairs: List[Tuple[int, Optional[int]]]) -> float:
+        dev = 0.0
+        for ds in dump_sites:
+            if not ds.is_active or ds.target_grade_min is None or ds.target_grade_max is None:
+                continue
+            num, den = 0.0, 0.0
+            for tid, eid in assign_pairs:
+                tr = truck_map.get(tid)
+                ex = exc_map.get(eid) if eid else None
+                if tr and ex and (getattr(ex, "material_type", "ORE") or "ORE").upper() == "ORE" and ex.ore_grade_pct is not None:
+                    num += tr.payload_capacity_tonnes * ex.ore_grade_pct
+                    den += tr.payload_capacity_tonnes
+            if den > 0:
+                g = num / den
+                if g < ds.target_grade_min:
+                    dev += ds.target_grade_min - g
+                elif g > ds.target_grade_max:
+                    dev += g - ds.target_grade_max
+        return round(dev, 4)
+
+    curr_grade_dev = _grade_deviation([(r.truck_id, r.previous_excavator_id) for r in recommendations])
+    prop_grade_dev = _grade_deviation([(r.truck_id, r.recommended_excavator_id) for r in recommendations])
+    improves_grade_blend = prop_grade_dev < curr_grade_dev - 1e-4
 
     current_total_cost = sum(
         evals[(rec.truck_id, rec.previous_excavator_id)].normalized_cost
@@ -654,6 +692,7 @@ def evaluate_and_auto_apply_reallocation(
 
     comparison = {
         "resolves_infeasibility": has_invalid_current,
+        "improves_grade_blend": improves_grade_blend,
         "previous_total_cost": round(current_total_cost, 6),
         "new_total_cost": round(proposed_total_cost, 6),
         "cost_improvement": cost_improvement,
@@ -676,7 +715,7 @@ def evaluate_and_auto_apply_reallocation(
             notify=True,
         )
 
-    if not has_invalid_current and not force_apply and proposed_total_cost >= current_total_cost - 1e-6:
+    if not has_invalid_current and not improves_grade_blend and not force_apply and proposed_total_cost >= current_total_cost - 1e-6:
         rejected = apply_reallocation_decision(
             db=db,
             run=run,

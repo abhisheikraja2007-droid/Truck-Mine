@@ -4,8 +4,43 @@
 
 body {
   font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background-color: #F4EFE4;
+  color: #261C15;
+}
+
+.bg-white {
+  background-color: #FFFFFF !important;
+}
+
+.bg-slate-50 {
+  background-color: #FAF6EE !important;
+}
+
+.border-slate-200 {
+  border-color: #E8DFCF !important;
+}
+
+.border-slate-300 {
+  border-color: #DDD0BC !important;
+}
+
+.rounded-lg {
+  border-radius: 1rem !important;
 }
 
 .leaflet-container {
   z-index: 1;
+}
+
+@keyframes haul-flow {
+  from {
+    stroke-dashoffset: 36;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.route-flow-line {
+  animation: haul-flow 1.2s linear infinite;
 }

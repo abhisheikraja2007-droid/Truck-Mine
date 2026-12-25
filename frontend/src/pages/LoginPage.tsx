@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Activity, Lock, ShieldCheck, User } from "lucide-react";
+import { Activity, Lock, User } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 
 export const LoginPage: React.FC = () => {
@@ -26,14 +26,16 @@ export const LoginPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-navy-900 flex items-center justify-center p-4">
-      <div className="bg-white rounded-lg shadow-xl w-full max-w-md p-8 border border-slate-200">
+    <div className="min-h-screen bg-cream-100 flex items-center justify-center p-4">
+      <div className="bg-white rounded-2xl shadow-lg w-full max-w-md p-8 border border-cream-300">
         <div className="flex items-center gap-2.5 text-navy-900 mb-2">
-          <Activity className="w-7 h-7 text-teal-600" />
-          <span className="font-bold text-lg tracking-tight">SA-IMFMS</span>
+          <div className="w-9 h-9 rounded-xl bg-terracotta-100 border border-terracotta-200 flex items-center justify-center text-terracotta-600">
+            <Activity className="w-5 h-5" />
+          </div>
+          <span className="font-bold text-lg tracking-tight">Haulage Dispatch</span>
         </div>
-        <h2 className="text-sm font-medium text-slate-600 mb-6">
-          Stability-Aware Intelligent Mining Fleet Management System
+        <h2 className="text-sm font-medium text-navy-600 mb-6">
+          Open-Pit Mining Fleet Operations &amp; Dispatch Control
         </h2>
 
         {error && (
@@ -76,21 +78,14 @@ export const LoginPage: React.FC = () => {
           <button
             type="submit"
             disabled={submitting}
-            className="w-full bg-teal-600 hover:bg-teal-700 text-white font-semibold py-2 rounded text-sm transition-colors disabled:opacity-60"
+            className="w-full bg-terracotta-600 hover:bg-terracotta-700 text-white font-semibold py-2.5 rounded-xl text-sm transition-colors disabled:opacity-60 shadow-sm"
           >
             {submitting ? "Authenticating..." : "Sign In"}
           </button>
         </form>
 
-        <div className="mt-6 pt-4 border-t border-slate-200 text-xs text-slate-500 space-y-1">
-          <div className="flex items-center gap-1.5 font-semibold text-slate-700">
-            <ShieldCheck className="w-4 h-4 text-teal-600" />
-            <span>Default Initial Accounts (Change in Production)</span>
-          </div>
-          <p>Admin: <code>admin / Admin@12345</code></p>
-          <p>Manager: <code>manager / Manager@12345</code></p>
-          <p>Dispatcher: <code>dispatcher / Dispatch@12345</code></p>
-          <p>Driver (after Demo Seed): <code>driver101 / Driver@12345</code></p>
+        <div className="mt-6 pt-4 border-t border-slate-200 text-xs text-slate-500">
+          Authorized users only. Contact the fleet administrator for account access.
         </div>
       </div>
     </div>

@@ -634,7 +634,11 @@ def _detect_traffic_conflicts(
                 (ensure_utc(r.estimated_arrival), ensure_utc(r.reserved_until))
             )
 
+        seen_intersection_peers: Set[Tuple[int, int]] = set()
         for pr in peer_reservations:
+            key = (pr.node_id, pr.truck_id)
+            if key in seen_intersection_peers:
+                continue
             pr_start = ensure_utc(pr.estimated_arrival)
             pr_end = ensure_utc(pr.reserved_until)
             my_wins = my_windows_by_node.get(pr.node_id)
@@ -649,6 +653,7 @@ def _detect_traffic_conflicts(
             if not overlaps:
                 continue
 
+            seen_intersection_peers.add(key)
             peer_info = peer_by_id.get(pr.truck_id)
             nd = nodes_map.get(pr.node_id)
             alerts.append(

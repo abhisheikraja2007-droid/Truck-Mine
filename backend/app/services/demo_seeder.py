@@ -1,6 +1,7 @@
 from sqlalchemy.orm import Session
 
 from app.core.security import ROLE_DRIVER, hash_password
+from app.core.config import get_settings
 from app.models.equipment import DumpSite, EquipmentStatusHistory, Excavator, Truck, TruckPosition
 from app.models.events import EventAffectedEquipment, OperationalEvent
 from app.models.optimization import (
@@ -27,19 +28,19 @@ def seed_demonstration_dataset(db: Session) -> dict:
     if db.query(Truck).filter(Truck.data_origin == "demonstration").first():
         return {"status": "already_seeded", "message": "Demonstration dataset already present."}
 
-    # 1. Road Network Nodes (realistic open-pit mine layout coordinates)
+    # 1. Road Network Nodes (Mount Whaleback Open-Pit Iron Ore Mine, Pilbara, WA)
     nodes_spec = [
-        ("N-YARD", "Main Dispatch Yard", "yard", -23.5150, 118.6100, False),
-        ("N-INT1", "North Haulage Intersection", "intersection", -23.5100, 118.6160, True),
-        ("N-INT2", "Central Pit Junction", "intersection", -23.5050, 118.6220, True),
-        ("N-INT3", "South Crusher Intersection", "intersection", -23.5130, 118.6260, True),
-        ("N-EX1", "North Bench Face (EX-01)", "excavator", -23.5010, 118.6180, False),
-        ("N-EX2", "East Pit Cut (EX-02)", "excavator", -23.5030, 118.6300, False),
-        ("N-EX3", "West Ore Bench (EX-03)", "excavator", -23.5080, 118.6090, False),
-        ("N-DUMP1", "Primary Crusher Dump", "dump_site", -23.5180, 118.6290, False),
+        ("N-YARD", "Main Dispatch Yard", "yard", -23.3568, 119.6875, 560.0, False),
+        ("N-INT1", "North Rim Haulage Junction", "intersection", -23.3602, 119.6795, 535.0, True),
+        ("N-INT2", "Central Pit Switchback", "intersection", -23.3665, 119.6725, 455.0, True),
+        ("N-INT3", "East Crusher Ramp", "intersection", -23.3645, 119.6845, 520.0, True),
+        ("N-EX1", "West Pit Bench (EX-01)", "excavator", -23.3688, 119.6625, 385.0, False),
+        ("N-EX2", "Deep Central Cut (EX-02)", "excavator", -23.3712, 119.6742, 345.0, False),
+        ("N-EX3", "South-East Bench (EX-03)", "excavator", -23.3640, 119.6685, 415.0, False),
+        ("N-DUMP1", "Primary Crusher Dump", "dump_site", -23.3595, 119.6925, 575.0, False),
     ]
     node_map = {}
-    for code, name, ntype, lat, lon, is_int in nodes_spec:
+    for code, name, ntype, lat, lon, elev, is_int in nodes_spec:
         node = db.query(RoadNode).filter(RoadNode.node_code == code).first()
         if not node:
             node = RoadNode(
@@ -48,6 +49,7 @@ def seed_demonstration_dataset(db: Session) -> dict:
                 node_type=ntype,
                 latitude=lat,
                 longitude=lon,
+                elevation_m=elev,
                 is_intersection=is_int,
                 data_origin="demonstration",
             )
@@ -96,8 +98,8 @@ def seed_demonstration_dataset(db: Session) -> dict:
             site_code="DUMP-01",
             name="Primary Crusher Dump (Demo)",
             material_type="Iron Ore",
-            latitude=-23.5180,
-            longitude=118.6290,
+            latitude=-23.3595,
+            longitude=119.6925,
             node_id=node_map["N-DUMP1"].id,
             data_origin="demonstration",
         )
@@ -192,9 +194,10 @@ def seed_demonstration_dataset(db: Session) -> dict:
 
     db.commit()
 
-    # 6. Create Driver user accounts linked to each demo truck (driver101..driver110 / Driver@12345)
+    # 6. Create environment-configured driver accounts linked to each demonstration truck
     driver_role = db.query(Role).filter(Role.name == ROLE_DRIVER).first()
-    if driver_role:
+    driver_password = get_settings().SEED_DRIVER_PASSWORD
+    if driver_role and driver_password:
         for tr in truck_objs:
             suffix = tr.truck_code.replace("TRK-", "").lower()
             uname = f"driver{suffix}"
@@ -204,7 +207,7 @@ def seed_demonstration_dataset(db: Session) -> dict:
                         username=uname,
                         email=f"{uname}@mining-fleet.local",
                         full_name=f"Driver ({tr.truck_code})",
-                        hashed_password=hash_password("Driver@12345"),
+                        hashed_password=hash_password(driver_password),
                         role_id=driver_role.id,
                         assigned_truck_id=tr.id,
                         is_active=True,
@@ -386,7 +389,8 @@ def seed_complex_mine_dataset(db: Session, actor_user: User | None = None) -> di
 
     # Link driver101..driver112 accounts
     driver_role = db.query(Role).filter(Role.name == ROLE_DRIVER).first()
-    if driver_role:
+    driver_password = get_settings().SEED_DRIVER_PASSWORD
+    if driver_role and driver_password:
         for tr in truck_objs:
             suffix = tr.truck_code.replace("TRK-", "").lower()
             uname = f"driver{suffix}"
@@ -400,7 +404,7 @@ def seed_complex_mine_dataset(db: Session, actor_user: User | None = None) -> di
                         username=uname,
                         email=f"{uname}@mining-fleet.local",
                         full_name=f"Driver ({tr.truck_code})",
-                        hashed_password=hash_password("Driver@12345"),
+                        hashed_password=hash_password(driver_password),
                         role_id=driver_role.id,
                         assigned_truck_id=tr.id,
                         is_active=True,

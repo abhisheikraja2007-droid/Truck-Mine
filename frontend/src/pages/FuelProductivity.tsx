@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { apiRequest } from "../api/client";
 import { StatusBadge } from "../components/StatusBadge";
+import { formatLabel } from "../utils/displayFormat";
 
 export const FuelProductivity: React.FC = () => {
   const [fuelRecords, setFuelRecords] = useState<any[]>([]);
@@ -12,7 +13,7 @@ export const FuelProductivity: React.FC = () => {
   return (
     <div className="space-y-4">
       <div>
-        <h2 className="text-lg font-bold text-navy-900">Fuel & Productivity Analytics</h2>
+        <h2 className="text-lg font-bold text-navy-900">Fuel &amp; Haulage Productivity</h2>
         <p className="text-xs text-slate-500">
           Values marked <code>Estimated</code> are calculated from equipment-specific fuel models when live telemetry is unavailable.
         </p>
@@ -27,17 +28,17 @@ export const FuelProductivity: React.FC = () => {
               <th className="p-3">Duration (min)</th>
               <th className="p-3">Fuel (L)</th>
               <th className="p-3">Measurement Type</th>
-              <th className="p-3">Origin</th>
+              <th className="p-3">Record Source</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {fuelRecords.map((r) => (
               <tr key={r.id}>
                 <td className="p-3 font-semibold">{r.truck_code}</td>
-                <td className="p-3">{r.activity_type}</td>
+                <td className="p-3">{formatLabel(r.activity_type)}</td>
                 <td className="p-3">{r.duration_min} min</td>
                 <td className="p-3 font-medium">{r.fuel_liters} L</td>
-                <td className="p-3">{r.is_estimated ? "Estimated (model-based)" : "Measured"}</td>
+                <td className="p-3">{r.is_estimated ? "Estimated" : "Measured"}</td>
                 <td className="p-3"><StatusBadge value={r.data_origin} /></td>
               </tr>
             ))}

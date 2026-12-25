@@ -3,6 +3,7 @@ import { Plus } from "lucide-react";
 import { apiRequest } from "../api/client";
 import { StatusBadge } from "../components/StatusBadge";
 import { useAuth } from "../context/AuthContext";
+import { sanitizeDisplayText } from "../utils/displayFormat";
 
 export const ExcavatorManagement: React.FC = () => {
   const { hasRole } = useAuth();
@@ -54,7 +55,7 @@ export const ExcavatorManagement: React.FC = () => {
             trigger_optimization: true,
           }),
         });
-        setMsg(`Breakdown reported on ${ex?.excavator_code || id} — SAFR reallocation triggered.`);
+        setMsg(`Breakdown reported on ${ex?.excavator_code || id} — dispatch recalculation triggered.`);
       } else {
         await apiRequest(`/api/excavators/${id}`, { method: "PUT", body: JSON.stringify({ status }) });
       }
@@ -67,7 +68,7 @@ export const ExcavatorManagement: React.FC = () => {
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <h2 className="text-lg font-bold text-navy-900">Excavator Management</h2>
+        <h2 className="text-lg font-bold text-navy-900">Excavator &amp; Shovel Fleet</h2>
         {hasRole("administrator", "fleet_manager") && (
           <button
             onClick={() => setShowCreate(!showCreate)}
@@ -103,7 +104,7 @@ export const ExcavatorManagement: React.FC = () => {
               <th className="p-3">Location</th>
               <th className="p-3">Assigned Queue</th>
               <th className="p-3">Est. Wait</th>
-              <th className="p-3">Origin</th>
+              <th className="p-3">Record Source</th>
               <th className="p-3">Status</th>
             </tr>
           </thead>
@@ -111,7 +112,7 @@ export const ExcavatorManagement: React.FC = () => {
             {excavators.map((exc) => (
               <tr key={exc.id} className="hover:bg-slate-50">
                 <td className="p-3 font-semibold text-navy-900">{exc.excavator_code}</td>
-                <td className="p-3">{exc.name}</td>
+                <td className="p-3">{sanitizeDisplayText(exc.name)}</td>
                 <td className="p-3">{exc.loading_capacity_tonnes}t • {exc.loading_rate_tonnes_per_min} t/min</td>
                 <td className="p-3">{exc.location_name}</td>
                 <td className="p-3">{exc.assigned_truck_count} / {exc.max_queue_capacity}</td>

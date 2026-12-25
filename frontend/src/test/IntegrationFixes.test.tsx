@@ -137,9 +137,9 @@ describe("Module 5 Integration Fixes", () => {
     fireEvent.change(targetSelect, { target: { value: "exc:3" } });
 
     fireEvent.change(screen.getByPlaceholderText(/Event summary/i), { target: { value: "EX-03 repaired" } });
-    fireEvent.click(screen.getByRole("button", { name: /Report Event & Trigger SAFR/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Log Incident & Recalculate/i }));
 
-    expect(await screen.findByText(/SAFR Optimization Run #4 generated/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Dispatch Run #4 generated/i)).toBeInTheDocument();
     expect(postedBody.excavator_ids).toEqual([3]);
     expect(postedBody.truck_ids).toEqual([]);
   });

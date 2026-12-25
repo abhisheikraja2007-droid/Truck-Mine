@@ -3,6 +3,7 @@ import { Plus, Upload } from "lucide-react";
 import { apiRequest } from "../api/client";
 import { StatusBadge } from "../components/StatusBadge";
 import { useAuth } from "../context/AuthContext";
+import { sanitizeDisplayText } from "../utils/displayFormat";
 
 export const TruckManagement: React.FC = () => {
   const { hasRole } = useAuth();
@@ -53,7 +54,7 @@ export const TruckManagement: React.FC = () => {
             trigger_optimization: true,
           }),
         });
-        setMsg(`Breakdown reported on ${tr?.truck_code || id} — SAFR reallocation triggered.`);
+        setMsg(`Breakdown reported on ${tr?.truck_code || id} — dispatch recalculation triggered.`);
       } else {
         await apiRequest(`/api/trucks/${id}`, { method: "PUT", body: JSON.stringify({ status }) });
       }
@@ -80,7 +81,7 @@ export const TruckManagement: React.FC = () => {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-lg font-bold text-navy-900">Truck Management</h2>
+        <h2 className="text-lg font-bold text-navy-900">Haul Truck Fleet</h2>
         {hasRole("administrator", "fleet_manager") && (
           <div className="flex items-center gap-2">
             <label className="cursor-pointer flex items-center gap-1.5 px-3 py-1.5 rounded bg-white border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-50">
@@ -123,8 +124,8 @@ export const TruckManagement: React.FC = () => {
               <th className="p-3">Payload</th>
               <th className="p-3">Max Speed</th>
               <th className="p-3">Location</th>
-              <th className="p-3">Excavator ID</th>
-              <th className="p-3">Origin</th>
+              <th className="p-3">Assigned Shovel</th>
+              <th className="p-3">Record Source</th>
               <th className="p-3">Status</th>
             </tr>
           </thead>
@@ -132,7 +133,7 @@ export const TruckManagement: React.FC = () => {
             {trucks.map((t) => (
               <tr key={t.id} className="hover:bg-slate-50">
                 <td className="p-3 font-semibold text-navy-900">{t.truck_code}</td>
-                <td className="p-3">{t.name}</td>
+                <td className="p-3">{sanitizeDisplayText(t.name)}</td>
                 <td className="p-3">{t.payload_capacity_tonnes} t</td>
                 <td className="p-3">{t.max_speed_kmh} km/h</td>
                 <td className="p-3">{t.current_location}</td>

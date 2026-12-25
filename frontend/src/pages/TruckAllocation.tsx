@@ -3,6 +3,7 @@ import { Check, Cpu } from "lucide-react";
 import { apiRequest } from "../api/client";
 import { StatusBadge } from "../components/StatusBadge";
 import { useAuth } from "../context/AuthContext";
+import { formatLabel, sanitizeDisplayText } from "../utils/displayFormat";
 
 export const TruckAllocation: React.FC = () => {
   const { hasRole } = useAuth();
@@ -61,7 +62,7 @@ export const TruckAllocation: React.FC = () => {
         body: JSON.stringify({ use_cp_sat: useCpSat, apply_immediately: true }),
       });
       setRun(res);
-      setMsg(`Best allocation (${res.solver_used}) automatically applied in ${res.execution_duration_ms} ms.`);
+      setMsg(`Shift allocation applied across active fleet in ${res.execution_duration_ms} ms.`);
     } catch (err: any) {
       setMsg(err.message);
     } finally {
@@ -87,9 +88,9 @@ export const TruckAllocation: React.FC = () => {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-bold text-navy-900">Truck-to-Excavator Allocation</h2>
+          <h2 className="text-lg font-bold text-navy-900">Shift Allocation</h2>
           <p className="text-xs text-slate-500">
-            Multi-truck OR-Tools optimization minimizing J = αT + βQ + γF + λR + μC.
+            Assign active haul trucks across available shovels to minimize cycle wait, travel time, and fuel burn.
           </p>
         </div>
         {hasRole("administrator", "fleet_manager", "dispatcher") && (
@@ -100,7 +101,7 @@ export const TruckAllocation: React.FC = () => {
                 checked={useCpSat}
                 onChange={(e) => setUseCpSat(e.target.checked)}
               />
-              <span>Use CP-SAT Solver</span>
+              <span>Enforce Grade &amp; Queue Limits</span>
             </label>
             <button
               onClick={handleRunAllocation}
@@ -108,13 +109,13 @@ export const TruckAllocation: React.FC = () => {
               className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-teal-600 hover:bg-teal-700 text-white text-xs font-medium disabled:opacity-60"
             >
               <Cpu className="w-3.5 h-3.5" />
-              {loading ? "Optimizing..." : "Run Allocation Optimization"}
+              {loading ? "Calculating..." : "Calculate Shift Allocation"}
             </button>
           </div>
         )}
       </div>
 
-      {msg && <div className="p-3 rounded bg-slate-100 border border-slate-300 text-xs">{msg}</div>}
+      {msg && <div className="p-3 rounded bg-slate-100 border border-slate-300 text-xs">{sanitizeDisplayText(msg)}</div>}
 
       {hasRole("administrator", "fleet_manager") && (
         <form onSubmit={handleShiftAutoSetup} className="bg-white p-4 rounded-lg border border-teal-200 grid grid-cols-1 md:grid-cols-4 gap-3 text-xs items-end">
@@ -158,7 +159,7 @@ export const TruckAllocation: React.FC = () => {
               <span className="font-bold text-navy-900">Run #{run.id}</span>
               <StatusBadge value={run.status} />
               <StatusBadge value={run.approval_status} />
-              <span className="text-slate-500">Solver: {run.solver_used}</span>
+              <span className="text-slate-500">Mode: {formatLabel(run.solver_used)}</span>
               <span className="text-slate-500">Duration: {run.execution_duration_ms} ms</span>
             </div>
             {run.approval_status === "Pending" && run.status === "completed" && hasRole("administrator", "fleet_manager", "dispatcher") && (
@@ -174,7 +175,7 @@ export const TruckAllocation: React.FC = () => {
 
           {run.infeasibility_explanation && (
             <div className="p-3 rounded bg-red-50 border border-red-200 text-xs text-red-800">
-              <strong>Infeasibility Explanation:</strong> {run.infeasibility_explanation}
+              <strong>Constraint Notice:</strong> {sanitizeDisplayText(run.infeasibility_explanation)}
             </div>
           )}
 
@@ -189,7 +190,7 @@ export const TruckAllocation: React.FC = () => {
                   <th className="p-2.5">Est. Travel</th>
                   <th className="p-2.5">Est. Queue</th>
                   <th className="p-2.5">Est. Fuel</th>
-                  <th className="p-2.5">Cost (J)</th>
+                  <th className="p-2.5">Priority Score</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">

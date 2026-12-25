@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Navigation } from "lucide-react";
 import { apiRequest } from "../api/client";
+import { sanitizeDisplayText } from "../utils/displayFormat";
 
 export const RoutePlanning: React.FC = () => {
   const [nodes, setNodes] = useState<any[]>([]);
@@ -40,7 +41,7 @@ export const RoutePlanning: React.FC = () => {
 
   return (
     <div className="space-y-4">
-      <h2 className="text-lg font-bold text-navy-900">A* Congestion-Aware Route Planning</h2>
+      <h2 className="text-lg font-bold text-navy-900">Haul Route Planning</h2>
       <form onSubmit={handlePlan} className="bg-white p-4 rounded-lg border border-slate-200 grid grid-cols-1 md:grid-cols-5 gap-3 text-xs items-end">
         <div>
           <label className="block text-slate-600 mb-1">Origin Node</label>
@@ -67,7 +68,7 @@ export const RoutePlanning: React.FC = () => {
         </label>
         <button type="submit" className="flex items-center justify-center gap-1.5 bg-teal-600 hover:bg-teal-700 text-white py-2 px-4 rounded font-medium">
           <Navigation className="w-3.5 h-3.5" />
-          Compute A* Route
+          Calculate Route
         </button>
       </form>
 
@@ -76,7 +77,7 @@ export const RoutePlanning: React.FC = () => {
           <div className="font-semibold text-navy-900">
             Status: {result.reachable ? "Feasible Route Found" : "Unreachable"}
           </div>
-          <p className="text-slate-600">{result.reason}</p>
+          <p className="text-slate-600">{sanitizeDisplayText(result.reason)}</p>
           {result.reachable && (
             <div className="grid grid-cols-3 gap-3 pt-2">
               <div className="p-2.5 bg-slate-50 rounded border">Distance: <strong>{result.total_distance_km} km</strong></div>

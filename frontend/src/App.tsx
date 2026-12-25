@@ -80,10 +80,10 @@ export const AppRoutes: React.FC = () => (
       <Route path="analytics" element={<RoleRoute allowedRoles={OPERATOR_ROLES}><OptimizationAnalytics /></RoleRoute>} />
       <Route path="fuel" element={<RoleRoute allowedRoles={OPERATOR_ROLES}><FuelProductivity /></RoleRoute>} />
       <Route path="reports" element={<RoleRoute allowedRoles={OPERATOR_ROLES}><ReportsPage /></RoleRoute>} />
-      <Route path="calibration" element={<RoleRoute allowedRoles={OPERATOR_ROLES}><CalibrationSettings /></RoleRoute>} />
+      <Route path="calibration" element={<RoleRoute allowedRoles={["administrator", "fleet_manager"]}><CalibrationSettings /></RoleRoute>} />
       <Route path="users" element={<RoleRoute allowedRoles={["administrator"]}><UserManagement /></RoleRoute>} />
-      <Route path="audit" element={<RoleRoute allowedRoles={OPERATOR_ROLES}><AuditLogs /></RoleRoute>} />
-      <Route path="settings" element={<RoleRoute allowedRoles={OPERATOR_ROLES}><SystemSettings /></RoleRoute>} />
+      <Route path="audit" element={<RoleRoute allowedRoles={["administrator", "fleet_manager"]}><AuditLogs /></RoleRoute>} />
+      <Route path="settings" element={<RoleRoute allowedRoles={["administrator"]}><SystemSettings /></RoleRoute>} />
     </Route>
   </Routes>
 );

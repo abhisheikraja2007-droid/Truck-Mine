@@ -258,14 +258,14 @@ describe("DriverDashboard In-Cab Interface", () => {
 
     expect(await screen.findByText(/In-Cab Driver Portal — TRK-101/i)).toBeInTheDocument();
     expect(screen.getByText(/Stale GPS Position Warning:/i)).toBeInTheDocument();
-    expect(screen.getByText(/Position Source \(demonstration\):/i)).toBeInTheDocument();
+    expect(screen.queryByText(/demonstration/i)).not.toBeInTheDocument();
     expect(screen.getByText(/Oncoming Truck TRK-102/i)).toBeInTheDocument();
     expect(screen.getAllByText(/EX-01 — North Bench Face/i).length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText(/Turn left on Bench Spur \(E-04\) toward North Bench Face/i).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/36 km\/h/i)).toBeInTheDocument();
     expect(screen.getByText(/E \(90°\)/i)).toBeInTheDocument();
     expect(screen.getAllByText(/320 m/i).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText("approaching")).toBeInTheDocument();
+    expect(screen.getByText("Approaching")).toBeInTheDocument();
     expect(screen.getByText(/Decision-support warnings only/i)).toBeInTheDocument();
 
     // Map drew 2 road edges + 1 A* route polyline
@@ -336,7 +336,7 @@ describe("DriverDashboard In-Cab Interface", () => {
     );
 
     expect((await screen.findAllByText(/EX-01 — North Bench Face/i)).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText(/Live WebSocket link is/i)).toBeInTheDocument();
+    expect(screen.getByText(/Live telemetry connection is/i)).toBeInTheDocument();
 
     await act(async () => {
       MockWebSocket.instances[0].onopen?.();

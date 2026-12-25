@@ -3,6 +3,7 @@ import { AlertTriangle } from "lucide-react";
 import { apiRequest } from "../api/client";
 import { StatusBadge } from "../components/StatusBadge";
 import { useAuth } from "../context/AuthContext";
+import { formatLabel, sanitizeDisplayText } from "../utils/displayFormat";
 
 export const DisruptionCenter: React.FC = () => {
   const { hasRole } = useAuth();
@@ -55,7 +56,7 @@ export const DisruptionCenter: React.FC = () => {
 
     const body: any = {
       event_type: eventType,
-      title: title || `Operational event: ${eventType}`,
+      title: title || `Operational incident: ${formatLabel(eventType)}`,
       trigger_optimization: true,
       truck_ids: truckIds,
       excavator_ids: excavatorIds,
@@ -63,7 +64,7 @@ export const DisruptionCenter: React.FC = () => {
     };
     try {
       const res = await apiRequest("/api/events", { method: "POST", body: JSON.stringify(body) });
-      setMsg(res.deduplicated ? res.message : `Event logged. SAFR Optimization Run #${res.optimization_run_id} generated.`);
+      setMsg(res.deduplicated ? sanitizeDisplayText(res.message) : `Incident logged. Dispatch Run #${res.optimization_run_id} generated.`);
       setTitle("");
       await loadData();
     } catch (err: any) {
@@ -78,7 +79,7 @@ export const DisruptionCenter: React.FC = () => {
 
   return (
     <div className="space-y-4">
-      <h2 className="text-lg font-bold text-navy-900">Disruption & Event Center</h2>
+      <h2 className="text-lg font-bold text-navy-900">Incident &amp; Disruption Center</h2>
 
       {hasRole("administrator", "fleet_manager", "dispatcher") && (
         <form onSubmit={handleReportEvent} className="bg-white p-4 rounded-lg border border-slate-200 grid grid-cols-1 md:grid-cols-4 gap-3 text-xs items-end">
@@ -125,22 +126,22 @@ export const DisruptionCenter: React.FC = () => {
           </div>
           <button type="submit" className="flex items-center justify-center gap-1.5 bg-red-600 hover:bg-red-700 text-white py-2 px-4 rounded font-medium">
             <AlertTriangle className="w-3.5 h-3.5" />
-            Report Event & Trigger SAFR
+            Log Incident &amp; Recalculate
           </button>
         </form>
       )}
 
-      {msg && <div className="p-3 rounded bg-slate-100 border border-slate-300 text-xs">{msg}</div>}
+      {msg && <div className="p-3 rounded bg-slate-100 border border-slate-300 text-xs">{sanitizeDisplayText(msg)}</div>}
 
       <div className="bg-white rounded-lg border border-slate-200 overflow-x-auto">
         <table className="w-full text-xs text-left">
           <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
             <tr>
               <th className="p-3">ID</th>
-              <th className="p-3">Type</th>
+              <th className="p-3">Category</th>
               <th className="p-3">Severity</th>
-              <th className="p-3">Title</th>
-              <th className="p-3">Opt Run</th>
+              <th className="p-3">Summary</th>
+              <th className="p-3">Dispatch Run</th>
               <th className="p-3">Status</th>
               <th className="p-3">Action</th>
             </tr>
@@ -149,9 +150,9 @@ export const DisruptionCenter: React.FC = () => {
             {events.map((ev) => (
               <tr key={ev.id}>
                 <td className="p-3 font-semibold">#{ev.id}</td>
-                <td className="p-3">{ev.event_type}</td>
+                <td className="p-3">{formatLabel(ev.event_type)}</td>
                 <td className="p-3"><StatusBadge value={ev.severity} /></td>
-                <td className="p-3">{ev.title}</td>
+                <td className="p-3">{sanitizeDisplayText(ev.title)}</td>
                 <td className="p-3">{ev.optimization_run_id ? `Run #${ev.optimization_run_id}` : "-"}</td>
                 <td className="p-3"><StatusBadge value={ev.status} /></td>
                 <td className="p-3">

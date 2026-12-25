@@ -36,7 +36,7 @@ describe("SA-IMFMS Application", () => {
 
   it("renders the login page when unauthenticated", () => {
     render(<App />);
-    expect(screen.getByText(/Stability-Aware Intelligent Mining Fleet Management System/i)).toBeInTheDocument();
+    expect(screen.getByText(/Open-Pit Mining Fleet Operations & Dispatch Control/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Sign In/i })).toBeInTheDocument();
   });
 
@@ -77,7 +77,7 @@ describe("SA-IMFMS Application", () => {
     // Driver should be redirected away from /users to /driver and see only driver nav
     expect(await screen.findByText(/My Route & Fleet Map/i)).toBeInTheDocument();
     expect(window.location.pathname).toBe("/driver");
-    expect(screen.queryByText(/User Management/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/User Access/i)).not.toBeInTheDocument();
 
     // WebSocket must connect with JWT token query param and update connection status + reconnect
     expect(MockWebSocket.instances.length).toBe(1);

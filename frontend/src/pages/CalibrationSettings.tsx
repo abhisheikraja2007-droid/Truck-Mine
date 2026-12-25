@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Save } from "lucide-react";
 import { apiRequest } from "../api/client";
 import { useAuth } from "../context/AuthContext";
+import { formatLabel, sanitizeDisplayText } from "../utils/displayFormat";
 
 export const CalibrationSettings: React.FC = () => {
   const { hasRole } = useAuth();
@@ -26,7 +27,7 @@ export const CalibrationSettings: React.FC = () => {
     const res = await apiRequest<any>("/api/settings/optimization");
     if (res.active) {
       setForm({
-        name: res.active.name,
+        name: sanitizeDisplayText(res.active.name),
         alpha_travel_time: res.active.alpha_travel_time,
         beta_waiting_time: res.active.beta_waiting_time,
         gamma_fuel: res.active.gamma_fuel,
@@ -64,9 +65,9 @@ export const CalibrationSettings: React.FC = () => {
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="text-lg font-bold text-navy-900">Calibration & Optimization Weights</h2>
+        <h2 className="text-lg font-bold text-navy-900">Dispatch Priority Weights</h2>
         <p className="text-xs text-slate-500">
-          Objective: J = αT + βQ + γF + λR + μC. Initial defaults are starting baselines, not site-validated parameters.
+          Configure relative priority across travel time, shovel queue wait, fuel burn, assignment stability, and haul-road congestion.
         </p>
       </div>
 
@@ -127,11 +128,11 @@ export const CalibrationSettings: React.FC = () => {
             {versions.map((v) => (
               <tr key={v.id}>
                 <td className="p-2.5 font-semibold">v{v.version}</td>
-                <td className="p-2.5">{v.name}</td>
+                <td className="p-2.5">{sanitizeDisplayText(v.name)}</td>
                 <td className="p-2.5">
                   {v.alpha_travel_time} / {v.beta_waiting_time} / {v.gamma_fuel} / {v.lambda_reassignment} / {v.mu_congestion}
                 </td>
-                <td className="p-2.5">{v.approved_by}</td>
+                <td className="p-2.5">{formatLabel(v.approved_by)}</td>
                 <td className="p-2.5">{v.is_active ? "Active" : "Archived"}</td>
               </tr>
             ))}

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { apiRequest } from "../api/client";
 import { StatusBadge } from "../components/StatusBadge";
 import { useAuth } from "../context/AuthContext";
+import { formatLabel, sanitizeDisplayText } from "../utils/displayFormat";
 
 export const TrafficManagement: React.FC = () => {
   const { hasRole } = useAuth();
@@ -33,11 +34,11 @@ export const TrafficManagement: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <h2 className="text-lg font-bold text-navy-900">Traffic & Intersection Management</h2>
+      <h2 className="text-lg font-bold text-navy-900">Traffic &amp; Intersection Control</h2>
 
       {disclaimer && (
         <div className="p-3 rounded bg-amber-50 border border-amber-200 text-xs text-amber-900">
-          <strong>Safety Notice:</strong> {disclaimer}
+          <strong>Safety Notice:</strong> {sanitizeDisplayText(disclaimer)}
         </div>
       )}
 
@@ -100,7 +101,7 @@ export const TrafficManagement: React.FC = () => {
               <tr key={r.id}>
                 <td className="p-2.5">Node #{r.node_id}</td>
                 <td className="p-2.5">Truck #{r.truck_id}</td>
-                <td className="p-2.5">{r.movement_direction}</td>
+                <td className="p-2.5">{formatLabel(r.movement_direction)}</td>
                 <td className="p-2.5">{new Date(r.estimated_arrival).toLocaleTimeString()}</td>
                 <td className="p-2.5">{r.waiting_delay_sec}s</td>
                 <td className="p-2.5"><StatusBadge value={r.status} /></td>

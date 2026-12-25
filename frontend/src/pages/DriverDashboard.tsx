@@ -17,6 +17,7 @@ import { apiRequest } from "../api/client";
 import { DriverMap } from "../components/DriverMap";
 import { StatusBadge } from "../components/StatusBadge";
 import { useWebSocket } from "../context/WebSocketContext";
+import { sanitizeDisplayText } from "../utils/displayFormat";
 
 function playAlertTone(isCritical: boolean) {
   try {
@@ -38,10 +39,25 @@ function playAlertTone(isCritical: boolean) {
 }
 
 const SEVERITY_RANK: Record<string, number> = { Critical: 0, Warning: 1, Info: 2 };
+const DRIVER_CACHE_KEY = "sa_imfms_driver_cache_v1";
+
+function readCachedDriverData(): { payload: any; cachedAt: string } | null {
+  try {
+    const raw = window.localStorage.getItem(DRIVER_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed?.payload && parsed?.cachedAt) return parsed;
+  } catch {
+    return null;
+  }
+  return null;
+}
 
 export const DriverDashboard: React.FC = () => {
   const { wsStatus, subscribe } = useWebSocket();
-  const [data, setData] = useState<any>(null);
+  const [data, setData] = useState<any>(() => readCachedDriverData()?.payload ?? null);
+  const [cachedAt, setCachedAt] = useState<string | null>(() => readCachedDriverData()?.cachedAt ?? null);
+  const [isOfflineFallback, setIsOfflineFallback] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [radiusKm, setRadiusKm] = useState<number>(2);
   const [showAllTrucks, setShowAllTrucks] = useState<boolean>(false);
@@ -55,8 +71,16 @@ export const DriverDashboard: React.FC = () => {
     async (radius = radiusKm, skipAutoNotice = false) => {
       try {
         const res = await apiRequest(`/api/driver/my-assignment?nearby_radius_km=${radius}`);
+        const nowIso = new Date().toISOString();
         setData(res);
+        setCachedAt(nowIso);
+        setIsOfflineFallback(false);
         setError(null);
+        try {
+          window.localStorage.setItem(DRIVER_CACHE_KEY, JSON.stringify({ payload: res, cachedAt: nowIso }));
+        } catch {
+          // Ignore storage quota errors
+        }
 
         const destCode = res?.destination?.code || "none";
         const pathSig = (res?.route?.node_path || []).join("-");
@@ -66,11 +90,30 @@ export const DriverDashboard: React.FC = () => {
         }
         prevRouteSigRef.current = sig;
       } catch (err: any) {
-        setError(err.message);
+        const cached = readCachedDriverData();
+        if (cached?.payload) {
+          setData(cached.payload);
+          setCachedAt(cached.cachedAt);
+          setIsOfflineFallback(true);
+          setError(null);
+        } else {
+          setError(err.message);
+        }
       }
     },
     [radiusKm]
   );
+
+  useEffect(() => {
+    const handleOffline = () => setIsOfflineFallback(true);
+    const handleOnline = () => loadAssignment(radiusKm, true);
+    window.addEventListener("offline", handleOffline);
+    window.addEventListener("online", handleOnline);
+    return () => {
+      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("online", handleOnline);
+    };
+  }, [loadAssignment, radiusKm]);
 
   useEffect(() => {
     loadAssignment(radiusKm);
@@ -147,7 +190,6 @@ export const DriverDashboard: React.FC = () => {
               In-Cab Driver Portal — {truck.truck_code}
             </h2>
             <StatusBadge value={truck.status} />
-            <StatusBadge value={truck.data_origin} />
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
             Real-time location, navigation, nearby vehicles &amp; route awareness
@@ -178,11 +220,24 @@ export const DriverDashboard: React.FC = () => {
       </div>
 
       {/* Reliability, Stale GPS, Data Origin & Dispatch Update Banners */}
-      {wsStatus !== "connected" && (
+      {isOfflineFallback && (
+        <div className="p-3 rounded-lg bg-amber-100 border border-amber-400 flex items-center gap-2.5 text-xs sm:text-sm text-amber-950 font-semibold">
+          <WifiOff className="w-5 h-5 text-amber-800 shrink-0" />
+          <span>
+            Offline — showing last synced route from{" "}
+            {cachedAt
+              ? `${Math.max(0, Math.round((Date.now() - new Date(cachedAt).getTime()) / 60000))} min ago (${new Date(cachedAt).toLocaleTimeString()})`
+              : "local cache"}
+            .
+          </span>
+        </div>
+      )}
+
+      {!isOfflineFallback && wsStatus !== "connected" && (
         <div className="p-3 rounded-lg bg-amber-50 border border-amber-300 flex items-center gap-2.5 text-xs sm:text-sm text-amber-950 font-medium">
           <WifiOff className="w-5 h-5 text-amber-700 shrink-0" />
           <span>
-            Live WebSocket link is <strong>{wsStatus}</strong>. Showing last received dispatch data while attempting to reconnect.
+            Live telemetry connection is <strong>{wsStatus}</strong>. Showing last received dispatch data while attempting to reconnect.
           </span>
         </div>
       )}
@@ -191,14 +246,8 @@ export const DriverDashboard: React.FC = () => {
         <div className="p-3 rounded-lg bg-amber-100 border border-amber-400 flex items-center gap-2.5 text-xs sm:text-sm text-amber-950 font-semibold">
           <AlertTriangle className="w-5 h-5 text-amber-700 shrink-0" />
           <span>
-            Stale GPS Position Warning: {truck.gps_warning || "GPS updates have stopped arriving. Do not treat old coordinates as live."}
+            Stale GPS Position Warning: {sanitizeDisplayText(truck.gps_warning) || "GPS updates have stopped arriving. Do not treat old coordinates as live."}
           </span>
-        </div>
-      )}
-
-      {truck.data_origin !== "live" && (
-        <div className="p-2.5 rounded-lg bg-purple-50 border border-purple-200 text-xs text-purple-900">
-          <strong>Position Source ({truck.data_origin}):</strong> Displaying <code>{truck.data_origin}</code> telemetry ({truck.location_source}) — not live vehicle GPS hardware.
         </div>
       )}
 
@@ -206,7 +255,7 @@ export const DriverDashboard: React.FC = () => {
         <div className="p-3.5 rounded-lg bg-teal-600 text-white flex items-center justify-between gap-3 shadow-sm">
           <div className="flex items-center gap-2.5 text-sm font-semibold">
             <Navigation className="w-5 h-5 shrink-0" />
-            <span>{dispatchNotice}</span>
+            <span>{sanitizeDisplayText(dispatchNotice)}</span>
           </div>
           <button
             type="button"
@@ -237,10 +286,10 @@ export const DriverDashboard: React.FC = () => {
                 <ShieldAlert className="w-5 h-5 shrink-0 mt-0.5" />
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-bold">{alert.title}</span>
+                    <span className="text-sm font-bold">{sanitizeDisplayText(alert.title)}</span>
                     <StatusBadge value={alert.severity} />
                   </div>
-                  <p className="text-xs sm:text-sm mt-0.5">{alert.message}</p>
+                  <p className="text-xs sm:text-sm mt-0.5">{sanitizeDisplayText(alert.message)}</p>
                 </div>
               </div>
             );
@@ -356,7 +405,7 @@ export const DriverDashboard: React.FC = () => {
                     <div className="text-[11px] uppercase tracking-wider text-teal-300 font-semibold">
                       Next Instruction
                     </div>
-                    <div className="text-sm sm:text-base font-bold">{nav.next_turn.instruction}</div>
+                    <div className="text-sm sm:text-base font-bold">{sanitizeDisplayText(nav.next_turn.instruction)}</div>
                   </div>
                 </div>
               ) : (
@@ -369,7 +418,7 @@ export const DriverDashboard: React.FC = () => {
             </>
           ) : (
             <div className="py-4 text-base font-semibold text-amber-700">
-              Awaiting AI dispatch assignment
+              Awaiting dispatch assignment
             </div>
           )}
         </div>
@@ -393,7 +442,7 @@ export const DriverDashboard: React.FC = () => {
                 >
                   <div>
                     <span className="font-bold text-teal-700 mr-1.5">{step.step}.</span>
-                    <span className="font-medium text-navy-900">{step.instruction}</span>
+                    <span className="font-medium text-navy-900">{sanitizeDisplayText(step.instruction)}</span>
                   </div>
                   {step.distance_km > 0 && (
                     <span className="text-slate-500 shrink-0">
@@ -524,7 +573,7 @@ export const DriverDashboard: React.FC = () => {
       {/* Safety Disclaimer */}
       {data.safety_disclaimer && (
         <div className="p-3 rounded-lg bg-slate-100 border border-slate-200 text-[11px] text-slate-600">
-          <strong>Safety Notice:</strong> {data.safety_disclaimer}
+          <strong>Safety Notice:</strong> {sanitizeDisplayText(data.safety_disclaimer)}
         </div>
       )}
     </div>

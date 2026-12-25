@@ -30,11 +30,10 @@ def schedule_intersection_reservations(
     elapsed_min = 0.0
     created_reservations: List[IntersectionReservation] = []
 
-    # Cancel any prior active/reserved future slots for this truck before rescheduling
     db.query(IntersectionReservation).filter(
         IntersectionReservation.truck_id == truck_id,
-        IntersectionReservation.status == "Reserved",
-    ).update({"status": "Cancelled"})
+        IntersectionReservation.status.in_(["Reserved", "Active", "Conflict_Delayed"]),
+    ).update({"status": "Cancelled"}, synchronize_session=False)
 
     intersection_nodes = {
         n.id: n for n in db.query(RoadNode).filter(RoadNode.id.in_(node_path), RoadNode.is_intersection == True).all()

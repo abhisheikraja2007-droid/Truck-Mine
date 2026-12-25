@@ -3,6 +3,8 @@ import L from "leaflet";
 import {
   AlertTriangle,
   Database,
+  Layers,
+  Palette,
   Pause,
   Play,
   RotateCcw,
@@ -13,13 +15,43 @@ import { apiRequest } from "../api/client";
 import { StatusBadge } from "../components/StatusBadge";
 import { useAuth } from "../context/AuthContext";
 import { useWebSocket } from "../context/WebSocketContext";
+import { sanitizeDisplayText } from "../utils/displayFormat";
+import {
+  BASE_MAP_LAYERS,
+  BaseMapId,
+  buildCurvedEdgePoints,
+  buildCurvedRoutePoints,
+  DEFAULT_MAP_STYLE,
+  loadMapStyle,
+  MAP_STYLE_PRESETS,
+  MapStyleConfig,
+  projectPointOntoRoute,
+  saveMapStyle,
+} from "../utils/mapTheme";
+
+const SHOW_DEV_TOOLS = import.meta.env.VITE_DEV_TOOLS === "true";
 
 export const LiveFleetMap: React.FC = () => {
   const { hasRole } = useAuth();
   const { subscribe } = useWebSocket();
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapInstanceRef = useRef<L.Map | null>(null);
+  const tileLayerRef = useRef<L.TileLayer | null>(null);
+  const staticLayerGroupRef = useRef<L.LayerGroup | null>(null);
+  const truckMarkersRef = useRef<Record<number, { marker: L.CircleMarker; lat: number; lon: number; targetLat: number; targetLon: number }>>({});
+  const animFrameRef = useRef<number | null>(null);
   const hasFitBoundsRef = useRef(false);
+
+  const [mapStyle, setMapStyle] = useState<MapStyleConfig>(() => loadMapStyle());
+  const [showStylePanel, setShowStylePanel] = useState(false);
+
+  const updateMapStyle = (patch: Partial<MapStyleConfig>) => {
+    setMapStyle((prev) => {
+      const next = { ...prev, ...patch };
+      saveMapStyle(next);
+      return next;
+    });
+  };
 
   const [trucks, setTrucks] = useState<any[]>([]);
   const [excavators, setExcavators] = useState<any[]>([]);
@@ -62,11 +94,11 @@ export const LiveFleetMap: React.FC = () => {
     const unsub = subscribe((msg) => {
       if (msg.type === "reallocation_auto_applied") {
         pushActivity(
-          `SAFR Auto-Reallocation (Run #${msg.payload.run_id}): ${msg.payload.assignments_changed_count} changed, ${msg.payload.preserved_count} preserved`
+          `Auto-Dispatch Applied (Run #${msg.payload.run_id}): ${msg.payload.assignments_changed_count} changed, ${msg.payload.preserved_count} preserved`
         );
         loadMapData();
       } else if (msg.type === "operational_event") {
-        pushActivity(`Event [${msg.payload.severity}]: ${msg.payload.title}`);
+        pushActivity(`Incident [${msg.payload.severity}]: ${sanitizeDisplayText(msg.payload.title)}`);
         loadMapData();
       } else if (msg.type === "road_status_updated") {
         pushActivity(
@@ -88,71 +120,138 @@ export const LiveFleetMap: React.FC = () => {
   useEffect(() => {
     if (!mapContainerRef.current) return;
     if (!mapInstanceRef.current) {
-      mapInstanceRef.current = L.map(mapContainerRef.current).setView([-23.51, 118.618], 14);
-      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-        attribution: "&copy; OpenStreetMap contributors",
-      }).addTo(mapInstanceRef.current);
+      mapInstanceRef.current = L.map(mapContainerRef.current, { attributionControl: false }).setView([-23.51, 118.618], 14);
+      staticLayerGroupRef.current = L.layerGroup().addTo(mapInstanceRef.current);
     }
 
     const map = mapInstanceRef.current;
-    map.eachLayer((layer) => {
-      if (!(layer instanceof L.TileLayer)) {
-        map.removeLayer(layer);
-      }
-    });
+    const staticGroup = staticLayerGroupRef.current!;
+    const layerDef = BASE_MAP_LAYERS[mapStyle.baseMap];
+    if (tileLayerRef.current) {
+      map.removeLayer(tileLayerRef.current);
+      tileLayerRef.current = null;
+    }
+    if (layerDef?.url) {
+      tileLayerRef.current = L.tileLayer(layerDef.url, { maxZoom: layerDef.maxZoom }).addTo(map);
+    }
+
+    staticGroup.clearLayers();
 
     const nodeMap: Record<number, any> = {};
     nodes.forEach((n) => {
       nodeMap[n.id] = n;
-      if (n.is_intersection) {
-        L.circleMarker([n.latitude, n.longitude], {
-          radius: 5,
-          color: "#0f1e36",
-          fillColor: "#f59e0b",
-          fillOpacity: 0.9,
-        })
-          .bindPopup(`<strong>Intersection: ${n.name}</strong><br/>Code: ${n.node_code}`)
-          .addTo(map);
-      }
     });
 
+    const edgeLookup: Record<string, number> = {};
+
+    // Optional Pit Bench Contours derived dynamically from pit nodes
+    if (mapStyle.showBenchContours && nodes.length >= 3) {
+      const avgLat = nodes.reduce((acc, n) => acc + n.latitude, 0) / nodes.length;
+      const avgLon = nodes.reduce((acc, n) => acc + n.longitude, 0) / nodes.length;
+      [600, 1100, 1650].forEach((radiusM, idx) => {
+        L.circle([avgLat, avgLon], {
+          radius: radiusM,
+          color: mapStyle.baseMap === "satellite" ? "rgba(250, 246, 238, 0.28)" : "rgba(140, 71, 22, 0.22)",
+          weight: 1.5,
+          dashArray: "6,8",
+          fillColor: mapStyle.baseMap === "satellite" ? "#261C15" : "#E8DFCF",
+          fillOpacity: idx === 0 ? 0.08 : 0.03,
+          interactive: false,
+        }).addTo(staticGroup);
+      });
+    }
+
+    // Cased curved haul roads (outer shoulder + customizable inner lane)
     edges.forEach((edge) => {
       const fn = nodeMap[edge.from_node_id];
       const tn = nodeMap[edge.to_node_id];
       if (!fn || !tn) return;
-      const color = !edge.is_available || edge.is_restricted
-        ? "#dc2626"
+      const canonicalKey =
+        edge.from_node_id < edge.to_node_id
+          ? `${edge.from_node_id}-${edge.to_node_id}`
+          : `${edge.to_node_id}-${edge.from_node_id}`;
+      edgeLookup[canonicalKey] = edge.id;
+      const curvePts =
+        edge.from_node_id < edge.to_node_id
+          ? buildCurvedEdgePoints(fn.latitude, fn.longitude, tn.latitude, tn.longitude, edge.id)
+          : buildCurvedEdgePoints(tn.latitude, tn.longitude, fn.latitude, fn.longitude, edge.id).reverse();
+
+      const closed = !edge.is_available || edge.is_restricted;
+      const laneColor = closed
+        ? mapStyle.closedRoadColor
         : edge.congestion_level >= 0.7
-        ? "#d97706"
-        : "#0d9488";
-      L.polyline(
-        [
-          [fn.latitude, fn.longitude],
-          [tn.latitude, tn.longitude],
-        ],
-        { color, weight: 4, opacity: 0.8, dashArray: !edge.is_available ? "6,6" : undefined }
-      )
+        ? mapStyle.congestedRoadColor
+        : mapStyle.openRoadColor;
+
+      L.polyline(curvePts, {
+        color: "#261C15",
+        weight: mapStyle.roadWidth + 4,
+        opacity: 0.45,
+        lineCap: "round",
+        lineJoin: "round",
+      }).addTo(staticGroup);
+
+      L.polyline(curvePts, {
+        color: laneColor,
+        weight: mapStyle.roadWidth,
+        opacity: 0.92,
+        lineCap: "round",
+        lineJoin: "round",
+        dashArray: closed ? "8,6" : undefined,
+      })
         .bindPopup(
           `<strong>${edge.edge_code}: ${edge.name}</strong><br/>Distance: ${edge.distance_km} km<br/>Congestion: ${Math.round(
             edge.congestion_level * 100
           )}%<br/>Speed: ${edge.current_speed_kmh}/${edge.max_speed_kmh} km/h<br/>Available: ${edge.is_available ? "Yes" : "CLOSED"}`
         )
-        .addTo(map);
+        .addTo(staticGroup);
     });
 
-    // Highlight selected truck's A* route
+    nodes.forEach((n) => {
+      if (n.is_intersection) {
+        L.circleMarker([n.latitude, n.longitude], {
+          radius: 5,
+          color: "#261C15",
+          weight: 1.5,
+          fillColor: mapStyle.congestedRoadColor,
+          fillOpacity: 0.95,
+        })
+          .bindPopup(`<strong>Intersection: ${n.name}</strong><br/>Code: ${n.node_code}`)
+          .addTo(staticGroup);
+      }
+    });
+
+    // Highlight selected truck's curved active route with animated directional flow
     const selectedTruck = trucks.find((t) => t.id === selectedTruckId) || trucks[0];
     if (selectedTruck?.current_route_json) {
       try {
         const r = JSON.parse(selectedTruck.current_route_json);
-        const coords = (r.node_path || [])
-          .map((nid: number) => nodeMap[nid])
-          .filter(Boolean)
-          .map((n: any) => [n.latitude, n.longitude] as [number, number]);
+        const coords = buildCurvedRoutePoints(r.node_path || [], nodeMap, edgeLookup);
         if (coords.length >= 2) {
-          L.polyline(coords, { color: "#2563eb", weight: 6, opacity: 0.9 })
-            .bindPopup(`<strong>${selectedTruck.truck_code} Active A* Route</strong>`)
-            .addTo(map);
+          L.polyline(coords, {
+            color: "#FAF6EE",
+            weight: mapStyle.roadWidth + 5,
+            opacity: 0.55,
+            lineCap: "round",
+            lineJoin: "round",
+          }).addTo(staticGroup);
+          L.polyline(coords, {
+            color: mapStyle.activeRouteColor,
+            weight: mapStyle.roadWidth + 2,
+            opacity: 0.95,
+            lineCap: "round",
+            lineJoin: "round",
+          }).addTo(staticGroup);
+          L.polyline(coords, {
+            color: "#FAF6EE",
+            weight: Math.max(2, Math.round(mapStyle.roadWidth * 0.55)),
+            opacity: 0.9,
+            dashArray: "10, 14",
+            lineCap: "round",
+            className: "route-flow-line",
+          })
+            .bindPopup(`<strong>${selectedTruck.truck_code} Active Haul Route</strong>`)
+            .addTo(staticGroup);
         }
       } catch {
         // ignore invalid route json
@@ -169,9 +268,9 @@ export const LiveFleetMap: React.FC = () => {
         fillOpacity: 0.95,
       })
         .bindPopup(
-          `<strong>Excavator ${exc.excavator_code}</strong><br/>${exc.name}<br/>Status: ${exc.status}<br/>Queue: ${exc.assigned_truck_count}/${exc.max_queue_capacity}<br/>Origin: ${exc.data_origin}`
+          `<strong>Excavator ${exc.excavator_code}</strong><br/>${sanitizeDisplayText(exc.name)}<br/>Status: ${exc.status}<br/>Queue: ${exc.assigned_truck_count}/${exc.max_queue_capacity}`
         )
-        .addTo(map);
+        .addTo(staticGroup);
     });
 
     dumpSites.forEach((ds) => {
@@ -182,41 +281,95 @@ export const LiveFleetMap: React.FC = () => {
         fillColor: "#8b5cf6",
         fillOpacity: 0.9,
       })
-        .bindPopup(`<strong>Dump Site ${ds.site_code}</strong><br/>${ds.name}<br/>Material: ${ds.material_type}`)
-        .addTo(map);
+        .bindPopup(`<strong>Dump Site ${ds.site_code}</strong><br/>${sanitizeDisplayText(ds.name)}<br/>Material: ${ds.material_type}`)
+        .addTo(staticGroup);
     });
 
+    // Smooth animated truck markers projected onto curved routes
+    const activeIds = new Set<number>();
     const seenCoords: Record<string, number> = {};
     trucks.forEach((tr) => {
-      const key = `${tr.latitude.toFixed(4)},${tr.longitude.toFixed(4)}`;
+      activeIds.add(tr.id);
+      let targetLat = tr.latitude;
+      let targetLon = tr.longitude;
+
+      if (tr.current_route_json) {
+        try {
+          const r = JSON.parse(tr.current_route_json);
+          const routePts = buildCurvedRoutePoints(r.node_path || [], nodeMap, edgeLookup);
+          [targetLat, targetLon] = projectPointOntoRoute(tr.latitude, tr.longitude, routePts);
+        } catch {
+          // ignore
+        }
+      }
+
+      const key = `${targetLat.toFixed(4)},${targetLon.toFixed(4)}`;
       const idx = seenCoords[key] || 0;
       seenCoords[key] = idx + 1;
-      const angle = idx * 0.9;
-      const offset = idx === 0 ? 0 : 0.00022;
-      const lat = tr.latitude + Math.sin(angle) * offset;
-      const lon = tr.longitude + Math.cos(angle) * offset;
+      if (idx > 0) {
+        const angle = idx * 0.95;
+        targetLat += Math.sin(angle) * 0.00024;
+        targetLon += Math.cos(angle) * 0.00024;
+      }
 
       const isSelected = tr.id === (selectedTruck?.id ?? null);
-      const color = tr.status === "Breakdown" ? "#dc2626" : tr.assigned_excavator_id ? "#2563eb" : "#64748b";
-      L.circleMarker([lat, lon], {
-        radius: isSelected ? 9 : 7,
-        color: isSelected ? "#0f1e36" : tr.is_stale ? "#f59e0b" : "#ffffff",
-        weight: isSelected ? 3 : 2.5,
-        fillColor: color,
-        fillOpacity: 0.95,
-      })
-        .on("click", () => setSelectedTruckId(tr.id))
-        .bindPopup(
-          `<strong>Truck ${tr.truck_code}</strong><br/>Status: ${tr.status}<br/>Payload: ${tr.payload_capacity_tonnes}t<br/>Speed: ${
-            tr.current_speed_kmh ?? 0
-          } km/h • Heading: ${tr.heading_deg != null ? `${Math.round(tr.heading_deg)}°` : "N/A"}<br/>GPS: ${
-            tr.is_stale ? `STALE (${tr.gps_warning || "outdated"})` : tr.freshness_status || "ok"
-          }<br/>Source: ${tr.location_source} (${tr.data_origin})<br/>Updated: ${new Date(
-            tr.last_gps_at || tr.last_updated
-          ).toLocaleString()}`
-        )
-        .addTo(map);
+      const fillColor = tr.status === "Breakdown" ? "#dc2626" : tr.assigned_excavator_id ? "#2563eb" : "#64748b";
+      const popupHtml = `<strong>Truck ${tr.truck_code}</strong><br/>Status: ${tr.status}<br/>Capacity: ${tr.payload_capacity_tonnes}t<br/>Speed: ${
+        tr.current_speed_kmh ?? 0
+      } km/h • Heading: ${tr.heading_deg != null ? `${Math.round(tr.heading_deg)}°` : "N/A"}<br/>GPS: ${
+        tr.is_stale ? `Stale (${sanitizeDisplayText(tr.gps_warning) || "outdated"})` : "Active"
+      }<br/>Updated: ${new Date(tr.last_gps_at || tr.last_updated).toLocaleString()}`;
+
+      const existing = truckMarkersRef.current[tr.id];
+      if (existing) {
+        existing.targetLat = targetLat;
+        existing.targetLon = targetLon;
+        existing.marker.setStyle({
+          radius: isSelected ? 9 : 7,
+          color: isSelected ? "#0f1e36" : tr.is_stale ? "#f59e0b" : "#ffffff",
+          weight: isSelected ? 3 : 2.5,
+          fillColor,
+          fillOpacity: 0.95,
+        });
+        existing.marker.setPopupContent(popupHtml);
+      } else {
+        const marker = L.circleMarker([targetLat, targetLon], {
+          radius: isSelected ? 9 : 7,
+          color: isSelected ? "#0f1e36" : tr.is_stale ? "#f59e0b" : "#ffffff",
+          weight: isSelected ? 3 : 2.5,
+          fillColor,
+          fillOpacity: 0.95,
+        })
+          .on("click", () => setSelectedTruckId(tr.id))
+          .bindPopup(popupHtml)
+          .addTo(map);
+        truckMarkersRef.current[tr.id] = { marker, lat: targetLat, lon: targetLon, targetLat, targetLon };
+      }
     });
+
+    Object.keys(truckMarkersRef.current).forEach((idStr) => {
+      const idNum = Number(idStr);
+      if (!activeIds.has(idNum)) {
+        truckMarkersRef.current[idNum].marker.remove();
+        delete truckMarkersRef.current[idNum];
+      }
+    });
+
+    if (animFrameRef.current === null) {
+      const stepAnimation = () => {
+        Object.values(truckMarkersRef.current).forEach((entry) => {
+          const dLat = entry.targetLat - entry.lat;
+          const dLon = entry.targetLon - entry.lon;
+          if (Math.abs(dLat) > 1e-6 || Math.abs(dLon) > 1e-6) {
+            entry.lat += dLat * 0.14;
+            entry.lon += dLon * 0.14;
+            entry.marker.setLatLng([entry.lat, entry.lon]);
+          }
+        });
+        animFrameRef.current = window.requestAnimationFrame(stepAnimation);
+      };
+      animFrameRef.current = window.requestAnimationFrame(stepAnimation);
+    }
 
     if (!hasFitBoundsRef.current) {
       const pts: [number, number][] = [
@@ -229,7 +382,16 @@ export const LiveFleetMap: React.FC = () => {
         hasFitBoundsRef.current = true;
       }
     }
-  }, [trucks, excavators, dumpSites, nodes, edges, selectedTruckId]);
+  }, [trucks, excavators, dumpSites, nodes, edges, selectedTruckId, mapStyle]);
+
+  useEffect(() => {
+    return () => {
+      if (animFrameRef.current !== null) {
+        window.cancelAnimationFrame(animFrameRef.current);
+        animFrameRef.current = null;
+      }
+    };
+  }, []);
 
   const handleLoadComplexMine = async () => {
     setBusyAction("complex");
@@ -248,13 +410,13 @@ export const LiveFleetMap: React.FC = () => {
     try {
       if (simStatus?.running) {
         await apiRequest("/api/simulator/stop", { method: "POST" });
-        pushActivity("Demonstration simulator paused");
+        pushActivity("Field playback paused");
       } else {
         await apiRequest("/api/simulator/start", {
           method: "POST",
           body: JSON.stringify({ speed_multiplier: speedMult }),
         });
-        pushActivity(`Demonstration simulator started (${speedMult}x)`);
+        pushActivity(`Field playback started (${speedMult}x)`);
       }
       await loadMapData();
     } finally {
@@ -319,70 +481,188 @@ export const LiveFleetMap: React.FC = () => {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-lg font-bold text-navy-900">Live Fleet Map &amp; Real-Time Simulator</h2>
+          <h2 className="text-lg font-bold text-navy-900">Live Fleet Map</h2>
           <p className="text-xs text-slate-500">
-            Last sync: {lastSync || "Loading..."} • Click any truck to highlight its active A* route (blue line).
+            Last sync: {lastSync || "Loading..."} • Select any truck to view its active route.
           </p>
         </div>
-        <div className="flex items-center gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <div className="flex items-center gap-1.5 bg-white border border-cream-300 rounded-xl px-2.5 py-1">
+            <Layers className="w-3.5 h-3.5 text-terracotta-600" />
+            <select
+              aria-label="Map layer"
+              value={mapStyle.baseMap}
+              onChange={(e) => updateMapStyle({ baseMap: e.target.value as BaseMapId })}
+              className="bg-transparent text-xs font-medium text-navy-900 focus:outline-none"
+            >
+              {Object.entries(BASE_MAP_LAYERS).map(([id, def]) => (
+                <option key={id} value={id}>{def.label}</option>
+              ))}
+            </select>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowStylePanel((v) => !v)}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-medium transition-colors ${
+              showStylePanel
+                ? "bg-terracotta-600 text-white border-terracotta-600"
+                : "bg-white text-navy-900 border-cream-300 hover:bg-cream-100"
+            }`}
+          >
+            <Palette className="w-3.5 h-3.5" />
+            Road Colors
+          </button>
           <StatusBadge value="Operational" />
           <StatusBadge value="Assigned" />
           <StatusBadge value="Breakdown" />
-          {simStatus?.running && <StatusBadge value="demonstration" />}
         </div>
       </div>
 
-      {/* Real-Time Demonstration Simulator Control Bar */}
-      {canControl && (
-        <div className="bg-white p-3 rounded-lg border border-teal-200 flex flex-wrap items-center justify-between gap-3 text-xs">
-          <div className="flex flex-wrap items-center gap-2">
-            {hasRole("administrator", "fleet_manager") && (
+      {showStylePanel && (
+        <div className="bg-white p-3.5 rounded-2xl border border-cream-300 shadow-sm space-y-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="font-semibold text-navy-900">Map &amp; Haul Road Appearance</div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {Object.entries(MAP_STYLE_PRESETS).map(([key, preset]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => updateMapStyle(preset.style)}
+                  className="px-2.5 py-1 rounded-lg bg-cream-100 hover:bg-cream-200 border border-cream-300 text-navy-800 font-medium"
+                >
+                  {preset.label}
+                </button>
+              ))}
               <button
-                onClick={handleLoadComplexMine}
-                disabled={busyAction !== null}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-purple-700 hover:bg-purple-800 text-white font-semibold disabled:opacity-60"
+                type="button"
+                onClick={() => updateMapStyle(DEFAULT_MAP_STYLE)}
+                className="px-2.5 py-1 rounded-lg bg-white hover:bg-cream-100 border border-cream-300 text-navy-700"
               >
-                <Database className="w-3.5 h-3.5" />
-                {busyAction === "complex" ? "Loading..." : "Load Complex Mine (12 Trucks, 24 Roads)"}
+                Reset
               </button>
-            )}
+            </div>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 items-center">
+            <label className="flex items-center gap-2">
+              <input
+                type="color"
+                value={mapStyle.openRoadColor}
+                onChange={(e) => updateMapStyle({ openRoadColor: e.target.value })}
+                className="w-7 h-7 rounded cursor-pointer border border-cream-300"
+              />
+              <span className="text-navy-800">Open Road</span>
+            </label>
+            <label className="flex items-center gap-2">
+              <input
+                type="color"
+                value={mapStyle.congestedRoadColor}
+                onChange={(e) => updateMapStyle({ congestedRoadColor: e.target.value })}
+                className="w-7 h-7 rounded cursor-pointer border border-cream-300"
+              />
+              <span className="text-navy-800">Congested</span>
+            </label>
+            <label className="flex items-center gap-2">
+              <input
+                type="color"
+                value={mapStyle.closedRoadColor}
+                onChange={(e) => updateMapStyle({ closedRoadColor: e.target.value })}
+                className="w-7 h-7 rounded cursor-pointer border border-cream-300"
+              />
+              <span className="text-navy-800">Closed Road</span>
+            </label>
+            <label className="flex items-center gap-2">
+              <input
+                type="color"
+                value={mapStyle.activeRouteColor}
+                onChange={(e) => updateMapStyle({ activeRouteColor: e.target.value })}
+                className="w-7 h-7 rounded cursor-pointer border border-cream-300"
+              />
+              <span className="text-navy-800">Active Route</span>
+            </label>
+            <label className="flex items-center gap-2">
+              <span className="text-navy-800">Width</span>
+              <input
+                type="range"
+                min={2}
+                max={8}
+                value={mapStyle.roadWidth}
+                onChange={(e) => updateMapStyle({ roadWidth: Number(e.target.value) })}
+                className="w-20 accent-terracotta-600"
+              />
+            </label>
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={mapStyle.showBenchContours}
+                onChange={(e) => updateMapStyle({ showBenchContours: e.target.checked })}
+              />
+              <span className="text-navy-800">Pit Contours</span>
+            </label>
+          </div>
+        </div>
+      )}
+
+      {canControl && (
+        <div className="bg-white p-3 rounded-2xl border border-cream-300 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={handleToggleSim}
               disabled={busyAction !== null}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded text-white font-semibold ${
-                simStatus?.running ? "bg-amber-600 hover:bg-amber-700" : "bg-teal-600 hover:bg-teal-700"
+              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-white font-semibold shadow-sm ${
+                simStatus?.running ? "bg-amber-600 hover:bg-amber-700" : "bg-terracotta-600 hover:bg-terracotta-700"
               }`}
             >
               {simStatus?.running ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-              {simStatus?.running ? "Pause Live Sim" : "Start Real-Time Sim"}
+              {simStatus?.running ? "Pause Live Flow" : "Play Live Flow"}
             </button>
             <button
               onClick={handleStepSim}
               disabled={busyAction !== null || simStatus?.running}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded border border-slate-300 hover:bg-slate-50 font-medium text-navy-900 disabled:opacity-50"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-cream-300 hover:bg-cream-100 font-medium text-navy-900 disabled:opacity-50"
             >
               <SkipForward className="w-3.5 h-3.5" />
-              Step 1 Tick
+              Advance Step
             </button>
             <select
               value={speedMult}
               onChange={(e) => setSpeedMult(Number(e.target.value))}
-              className="border border-slate-300 rounded px-2 py-1.5 bg-white font-medium"
+              className="border border-cream-300 rounded-xl px-2.5 py-1.5 bg-cream-50 font-medium text-navy-900"
             >
               <option value={1}>1x Speed</option>
               <option value={2}>2x Speed</option>
               <option value={5}>5x Speed</option>
             </select>
+            {SHOW_DEV_TOOLS && hasRole("administrator", "fleet_manager") && (
+              <button
+                onClick={handleLoadComplexMine}
+                disabled={busyAction !== null}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-navy-800 hover:bg-navy-900 text-white font-semibold disabled:opacity-60"
+              >
+                <Database className="w-3.5 h-3.5" />
+                {busyAction === "complex" ? "Loading..." : "Reset Mine Network"}
+              </button>
+            )}
           </div>
-          <div className="text-slate-600">
-            <strong>Demonstration Simulator</strong> • Ticks: {simStatus?.tick_count ?? 0} (not real GPS)
+          <div className="text-navy-600 font-medium">
+            Fleet Motion: <strong className="text-navy-900">{simStatus?.running ? "Active" : "Paused"}</strong>
           </div>
         </div>
       )}
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
         <div className="xl:col-span-2 bg-white rounded-lg border border-slate-200 overflow-hidden">
-          <div ref={mapContainerRef} className="w-full h-[500px]" />
+          <div
+            ref={mapContainerRef}
+            className="w-full h-[500px]"
+            style={{
+              backgroundColor: mapStyle.baseMap === "pit_grid" ? "#EDE5D7" : "#261C15",
+              backgroundImage:
+                mapStyle.baseMap === "pit_grid"
+                  ? "linear-gradient(to right, rgba(140,71,22,0.08) 1px, transparent 1px), linear-gradient(to bottom, rgba(140,71,22,0.08) 1px, transparent 1px)"
+                  : undefined,
+              backgroundSize: mapStyle.baseMap === "pit_grid" ? "36px 36px" : undefined,
+            }}
+          />
         </div>
 
         {/* Live Activity + Excavator/Road Quick Triggers */}
@@ -390,11 +670,11 @@ export const LiveFleetMap: React.FC = () => {
           <div className="bg-white rounded-lg border border-slate-200 p-3 space-y-2">
             <div className="flex items-center gap-1.5 text-xs font-bold text-navy-900">
               <Zap className="w-4 h-4 text-teal-600" />
-              <span>Real-Time Reallocation &amp; Event Feed</span>
+              <span>Live Dispatch &amp; Operational Feed</span>
             </div>
             <div className="space-y-1 max-h-40 overflow-y-auto text-[11px] font-mono text-slate-700">
               {activityFeed.length === 0 ? (
-                <div className="text-slate-400 font-sans">Start simulation or trigger a breakdown to watch live updates.</div>
+                <div className="text-slate-400 font-sans">Live dispatch decisions and road status updates appear here.</div>
               ) : (
                 activityFeed.map((item, i) => (
                   <div key={i} className="p-1.5 rounded bg-slate-50 border border-slate-100">
@@ -406,7 +686,7 @@ export const LiveFleetMap: React.FC = () => {
           </div>
 
           <div className="bg-white rounded-lg border border-slate-200 p-3 space-y-2">
-            <div className="text-xs font-bold text-navy-900">Excavators (One-Click Breakdown)</div>
+            <div className="text-xs font-bold text-navy-900">Excavator Status</div>
             <div className="space-y-1.5 text-xs">
               {excavators.map((exc) => {
                 const isDown = !exc.is_available || exc.status === "Breakdown";
@@ -425,7 +705,7 @@ export const LiveFleetMap: React.FC = () => {
                             isDown ? "bg-emerald-600 hover:bg-emerald-700" : "bg-red-600 hover:bg-red-700"
                           }`}
                         >
-                          {isDown ? "Restore" : "Break"}
+                          {isDown ? "Restore" : "Report Fault"}
                         </button>
                       )}
                     </div>
@@ -436,7 +716,7 @@ export const LiveFleetMap: React.FC = () => {
           </div>
 
           <div className="bg-white rounded-lg border border-slate-200 p-3 space-y-2">
-            <div className="text-xs font-bold text-navy-900">Key Haul Roads (Close / Reopen)</div>
+            <div className="text-xs font-bold text-navy-900">Haul Road Controls</div>
             <div className="space-y-1 max-h-40 overflow-y-auto text-xs">
               {edges.map((ed) => (
                 <div key={ed.id} className="flex items-center justify-between p-1.5 rounded bg-slate-50 border border-slate-100">
@@ -465,7 +745,7 @@ export const LiveFleetMap: React.FC = () => {
       {/* Live Fleet Allocations Table */}
       <div className="bg-white rounded-lg border border-slate-200 overflow-x-auto">
         <div className="p-3 border-b border-slate-200 text-xs font-bold text-navy-900">
-          Live Fleet Allocations &amp; Truck Breakdown Triggers ({trucks.length} Trucks)
+          Active Fleet Assignments ({trucks.length} Trucks)
         </div>
         <table className="w-full text-xs text-left">
           <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
@@ -508,7 +788,7 @@ export const LiveFleetMap: React.FC = () => {
                         }`}
                       >
                         {isDown ? <RotateCcw className="w-3 h-3" /> : <AlertTriangle className="w-3 h-3" />}
-                        {isDown ? "Recover" : "Break Truck"}
+                        {isDown ? "Return to Service" : "Report Fault"}
                       </button>
                     )}
                   </td>

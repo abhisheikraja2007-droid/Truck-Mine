@@ -1,6 +1,8 @@
 import React, { useEffect, useRef } from "react";
 import L from "leaflet";
 import { Crosshair, Maximize2 } from "lucide-react";
+import { formatLabel, sanitizeDisplayText } from "../utils/displayFormat";
+import { BASE_MAP_LAYERS, buildCurvedEdgePoints, buildCurvedRoutePoints, loadMapStyle, MapStyleConfig } from "../utils/mapTheme";
 
 interface DriverMapProps {
   data: any;
@@ -9,7 +11,15 @@ interface DriverMapProps {
 export const DriverMap: React.FC<DriverMapProps> = ({ data }) => {
   const mapRef = useRef<HTMLDivElement | null>(null);
   const leafletRef = useRef<L.Map | null>(null);
+  const tileLayerRef = useRef<L.TileLayer | null>(null);
   const hasFitBoundsRef = useRef(false);
+  const [mapStyle, setMapStyle] = React.useState<MapStyleConfig>(() => loadMapStyle());
+
+  useEffect(() => {
+    const onStyleChange = () => setMapStyle(loadMapStyle());
+    window.addEventListener("haulage-map-style-changed", onStyleChange);
+    return () => window.removeEventListener("haulage-map-style-changed", onStyleChange);
+  }, []);
 
   const collectAllPoints = (): [number, number][] => {
     const pts: [number, number][] = [];
@@ -39,16 +49,22 @@ export const DriverMap: React.FC<DriverMapProps> = ({ data }) => {
   useEffect(() => {
     if (!data || !mapRef.current) return;
     if (!leafletRef.current) {
-      leafletRef.current = L.map(mapRef.current).setView(
+      leafletRef.current = L.map(mapRef.current, { attributionControl: false }).setView(
         [data.my_truck.latitude, data.my_truck.longitude],
         14
       );
-      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-        attribution: "&copy; OpenStreetMap contributors",
-      }).addTo(leafletRef.current);
     }
 
     const map = leafletRef.current;
+    const layerDef = BASE_MAP_LAYERS[mapStyle.baseMap];
+    if (tileLayerRef.current) {
+      map.removeLayer(tileLayerRef.current);
+      tileLayerRef.current = null;
+    }
+    if (layerDef?.url) {
+      tileLayerRef.current = L.tileLayer(layerDef.url, { maxZoom: layerDef.maxZoom }).addTo(map);
+    }
+
     map.eachLayer((layer) => {
       if (!(layer instanceof L.TileLayer)) {
         map.removeLayer(layer);
@@ -60,29 +76,36 @@ export const DriverMap: React.FC<DriverMapProps> = ({ data }) => {
       nodeMap[n.id] = n;
     });
 
-    // 1. Full mine road network (open, congested, closed/restricted)
+    const edgeLookup: Record<string, number> = {};
+    // 1. Full mine road network (curved haul roads: open, congested, closed/restricted)
     (data.map_context?.edges || []).forEach((edge: any) => {
       const fn = nodeMap[edge.from_node_id];
       const tn = nodeMap[edge.to_node_id];
       if (!fn || !tn) return;
+      const canonicalKey =
+        edge.from_node_id < edge.to_node_id
+          ? `${edge.from_node_id}-${edge.to_node_id}`
+          : `${edge.to_node_id}-${edge.from_node_id}`;
+      edgeLookup[canonicalKey] = edge.id;
+      const curvePts =
+        edge.from_node_id < edge.to_node_id
+          ? buildCurvedEdgePoints(fn.latitude, fn.longitude, tn.latitude, tn.longitude, edge.id)
+          : buildCurvedEdgePoints(tn.latitude, tn.longitude, fn.latitude, fn.longitude, edge.id).reverse();
+
       const closed = !edge.is_available || edge.is_restricted;
       const color = closed
-        ? "#dc2626"
+        ? mapStyle.closedRoadColor
         : edge.congestion_level >= 0.7
-        ? "#d97706"
-        : "#64748b";
-      L.polyline(
-        [
-          [fn.latitude, fn.longitude],
-          [tn.latitude, tn.longitude],
-        ],
-        {
-          color,
-          weight: closed ? 4 : 3,
-          opacity: closed ? 0.9 : 0.65,
-          dashArray: closed ? "6,6" : undefined,
-        }
-      )
+        ? mapStyle.congestedRoadColor
+        : mapStyle.openRoadColor;
+      L.polyline(curvePts, {
+        color,
+        weight: closed ? mapStyle.roadWidth + 1 : mapStyle.roadWidth,
+        opacity: closed ? 0.92 : 0.8,
+        lineCap: "round",
+        lineJoin: "round",
+        dashArray: closed ? "8,6" : undefined,
+      })
         .bindPopup(
           `<strong>${edge.edge_code}: ${edge.name}</strong><br/>Distance: ${edge.distance_km} km<br/>Speed: ${edge.current_speed_kmh}/${edge.max_speed_kmh} km/h<br/>Congestion: ${Math.round(
             (edge.congestion_level || 0) * 100
@@ -91,18 +114,25 @@ export const DriverMap: React.FC<DriverMapProps> = ({ data }) => {
         .addTo(map);
     });
 
-    // 2. Active A* Route Polyline along real waypoints (or highlight alternative route)
+    // 2. Active curved haul route polyline
     const waypoints: any[] = data.navigation?.waypoints || [];
     if (waypoints.length >= 2) {
-      const routeCoords = waypoints.map((w) => [w.latitude, w.longitude] as [number, number]);
+      const nodeIds = waypoints.map((w) => w.node_id).filter((id) => id != null);
+      const routeCoords =
+        nodeIds.length >= 2
+          ? buildCurvedRoutePoints(nodeIds, nodeMap, edgeLookup)
+          : waypoints.map((w) => [w.latitude, w.longitude] as [number, number]);
       const isAlt = Boolean(data.navigation?.is_alternative_route);
       L.polyline(routeCoords, {
-        color: isAlt ? "#f59e0b" : "#0d9488",
-        weight: 6,
+        color: isAlt ? mapStyle.altRouteColor : mapStyle.activeRouteColor,
+        weight: mapStyle.roadWidth + 2,
         opacity: 0.95,
+        lineCap: "round",
+        lineJoin: "round",
+        className: "route-flow-line",
       })
         .bindPopup(
-          `<strong>${isAlt ? "Alternative A* Route" : "Recommended A* Route"}</strong><br/>Remaining: ${
+          `<strong>${isAlt ? "Detour Haul Route" : "Assigned Haul Route"}</strong><br/>Remaining: ${
             data.navigation?.remaining_distance_km
           } km • ETA: ${data.navigation?.estimated_arrival_min} min`
         )
@@ -137,7 +167,7 @@ export const DriverMap: React.FC<DriverMapProps> = ({ data }) => {
         fillOpacity: 0.95,
       })
         .bindPopup(
-          `<strong>${isDest ? "DESTINATION: " : ""}${exc.excavator_code}</strong><br/>${exc.name}<br/>Location: ${
+          `<strong>${exc.excavator_code}</strong><br/>${sanitizeDisplayText(exc.name)}<br/>Location: ${
             exc.location_name
           }<br/>Status: ${exc.status}<br/>Queue: ${exc.assigned_truck_count}/${exc.max_queue_capacity}`
         )
@@ -155,7 +185,7 @@ export const DriverMap: React.FC<DriverMapProps> = ({ data }) => {
         fillOpacity: 0.92,
       })
         .bindPopup(
-          `<strong>${isDest ? "DESTINATION: " : ""}${ds.site_code}</strong><br/>${ds.name}<br/>Material: ${ds.material_type}`
+          `<strong>${ds.site_code}</strong><br/>${sanitizeDisplayText(ds.name)}<br/>Material: ${ds.material_type}`
         )
         .addTo(map);
     });
@@ -190,10 +220,10 @@ export const DriverMap: React.FC<DriverMapProps> = ({ data }) => {
         fillOpacity: 0.95,
       })
         .bindPopup(
-          `<strong>${t.truck_code}</strong> (${t.distance_m} m away)<br/>Status: ${t.status}<br/>Movement: ${
+          `<strong>${t.truck_code}</strong> (${t.distance_m} m away)<br/>Status: ${t.status}<br/>Movement: ${formatLabel(
             t.movement_status
-          } • ${t.current_speed_kmh} km/h ${t.direction_cardinal || ""}<br/>Origin: ${t.data_origin}${
-            t.is_stale ? " (STALE)" : ""
+          )} • ${t.current_speed_kmh} km/h ${t.direction_cardinal || ""}${
+            t.is_stale ? "<br/>Telemetry: Stale" : ""
           }`
         )
         .addTo(map);
@@ -208,10 +238,10 @@ export const DriverMap: React.FC<DriverMapProps> = ({ data }) => {
       fillOpacity: 1,
     })
       .bindPopup(
-        `<strong>MY TRUCK: ${data.my_truck.truck_code}</strong><br/>Status: ${data.my_truck.status}<br/>Speed: ${
+        `<strong>${data.my_truck.truck_code}</strong><br/>Status: ${data.my_truck.status}<br/>Speed: ${
           data.my_truck.current_speed_kmh
-        } km/h ${data.my_truck.direction_cardinal || ""}<br/>Source: ${data.my_truck.data_origin}${
-          data.my_truck.is_stale ? " (STALE)" : ""
+        } km/h ${data.my_truck.direction_cardinal || ""}${
+          data.my_truck.is_stale ? "<br/>Telemetry: Stale" : ""
         }`
       )
       .addTo(map);
@@ -223,7 +253,7 @@ export const DriverMap: React.FC<DriverMapProps> = ({ data }) => {
         hasFitBoundsRef.current = true;
       }
     }
-  }, [data]);
+  }, [data, mapStyle]);
 
   return (
     <div className="bg-white rounded-lg border border-slate-200 overflow-hidden">
@@ -236,13 +266,13 @@ export const DriverMap: React.FC<DriverMapProps> = ({ data }) => {
             <span className="w-2.5 h-2.5 rounded-full bg-blue-600 inline-block" /> You
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="w-2.5 h-2.5 rounded-full bg-teal-600 inline-block" /> Route
+            <span className="w-2.5 h-2.5 rounded-full inline-block" style={{ backgroundColor: mapStyle.activeRouteColor }} /> Route
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block" /> Approaching/Int
+            <span className="w-2.5 h-2.5 rounded-full inline-block" style={{ backgroundColor: mapStyle.congestedRoadColor }} /> Traffic/Int
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="w-2.5 h-2.5 rounded-full bg-red-600 inline-block" /> Closed/Alert
+            <span className="w-2.5 h-2.5 rounded-full inline-block" style={{ backgroundColor: mapStyle.closedRoadColor }} /> Closed/Alert
           </span>
           <button
             type="button"

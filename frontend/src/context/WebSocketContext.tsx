@@ -49,8 +49,17 @@ export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         setWsStatus("disconnected");
         return;
       }
-      const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-      const wsUrl = `${proto}//${window.location.host}/ws/fleet?token=${encodeURIComponent(currentToken)}`;
+      const configuredWsBase = (import.meta.env.VITE_WS_BASE_URL || "").replace(/\/$/, "");
+      const configuredApiBase = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
+      let wsBase = configuredWsBase;
+      if (!wsBase && configuredApiBase) {
+        wsBase = configuredApiBase.replace(/^http:/i, "ws:").replace(/^https:/i, "wss:");
+      }
+      if (!wsBase) {
+        const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+        wsBase = `${proto}//${window.location.host}`;
+      }
+      const wsUrl = `${wsBase}/ws/fleet?token=${encodeURIComponent(currentToken)}`;
       try {
         ws = new WebSocket(wsUrl);
         ws.onopen = () => {

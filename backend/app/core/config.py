@@ -1,5 +1,6 @@
 from functools import lru_cache
 from typing import List
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -28,7 +29,23 @@ class Settings(BaseSettings):
 
     RATE_LIMIT_REQUESTS_PER_MINUTE: int = 120
 
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    SEED_ADMIN_PASSWORD: str = ""
+    SEED_MANAGER_PASSWORD: str = ""
+    SEED_DISPATCHER_PASSWORD: str = ""
+    SEED_VIEWER_PASSWORD: str = ""
+    SEED_DRIVER_PASSWORD: str = ""
+
+    model_config = SettingsConfigDict(env_file=(".env", "../.env"), env_file_encoding="utf-8", extra="ignore")
+
+    @field_validator("DATABASE_URL", mode="before")
+    @classmethod
+    def normalize_database_url(cls, value: str) -> str:
+        if isinstance(value, str):
+            if value.startswith("postgres://"):
+                return "postgresql+psycopg://" + value[len("postgres://"):]
+            if value.startswith("postgresql://"):
+                return "postgresql+psycopg://" + value[len("postgresql://"):]
+        return value
 
     @property
     def cors_origins_list(self) -> List[str]:

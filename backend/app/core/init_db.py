@@ -56,13 +56,13 @@ def init_db_defaults(db: Session) -> None:
 
     # Seed default users if none exist (clearly for initial setup; password should be changed in production)
     default_users = [
-        ("admin", "admin@mining-fleet.local", "System Administrator", "Admin@12345", ROLE_ADMINISTRATOR),
-        ("manager", "manager@mining-fleet.local", "Fleet Operations Manager", "Manager@12345", ROLE_FLEET_MANAGER),
-        ("dispatcher", "dispatcher@mining-fleet.local", "Shift Dispatcher", "Dispatch@12345", ROLE_DISPATCHER),
-        ("viewer", "viewer@mining-fleet.local", "Operations Viewer", "Viewer@12345", ROLE_VIEWER),
+        ("admin", "admin@mining-fleet.local", "System Administrator", settings.SEED_ADMIN_PASSWORD, ROLE_ADMINISTRATOR),
+        ("manager", "manager@mining-fleet.local", "Fleet Operations Manager", settings.SEED_MANAGER_PASSWORD, ROLE_FLEET_MANAGER),
+        ("dispatcher", "dispatcher@mining-fleet.local", "Shift Dispatcher", settings.SEED_DISPATCHER_PASSWORD, ROLE_DISPATCHER),
+        ("viewer", "viewer@mining-fleet.local", "Operations Viewer", settings.SEED_VIEWER_PASSWORD, ROLE_VIEWER),
     ]
     for username, email, full_name, pwd, role_name in default_users:
-        if not db.query(User).filter(User.username == username).first():
+        if pwd and not db.query(User).filter(User.username == username).first():
             db.add(
                 User(
                     username=username,

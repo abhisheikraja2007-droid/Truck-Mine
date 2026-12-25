@@ -42,6 +42,8 @@ class DumpSite(Base):
     longitude = Column(Float, nullable=False)
     node_id = Column(Integer, ForeignKey("road_nodes.id"), nullable=True)
     capacity_tonnes_per_hour = Column(Float, default=1500.0, nullable=False)
+    target_grade_min = Column(Float, nullable=True)
+    target_grade_max = Column(Float, nullable=True)
     is_active = Column(Boolean, default=True, nullable=False)
     data_origin = Column(String(30), default="manual", nullable=False)  # live, imported, manual, demonstration
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
@@ -63,6 +65,8 @@ class Excavator(Base):
     is_available = Column(Boolean, default=True, nullable=False)
     is_active = Column(Boolean, default=True, nullable=False)
     max_queue_capacity = Column(Integer, default=5, nullable=False)
+    material_type = Column(String(20), default="ORE", nullable=False)
+    ore_grade_pct = Column(Float, nullable=True)
     data_origin = Column(String(30), default="manual", nullable=False)
     last_updated = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)

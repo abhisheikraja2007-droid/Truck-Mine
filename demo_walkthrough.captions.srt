@@ -1,0 +1,99 @@
+1
+00:00:00,009 --> 00:00:10,848
+Welcome to Haulage Dispatch — open-pit fleet operations and real-time dispatch control.
+
+2
+00:00:10,856 --> 00:00:23,759
+Role-based access separates administrator, fleet manager, dispatcher, viewer, and driver workflows.
+
+3
+00:00:23,763 --> 00:00:37,684
+Operations Overview displays live fleet utilization, active shovels, queue waiting times, and fuel burn.
+
+4
+00:00:37,687 --> 00:00:49,397
+The Live Fleet Map overlays curved haul-road corridors, benches, and crushers on real mine satellite imagery.
+
+5
+00:00:49,424 --> 00:01:00,025
+Live Fleet Flow animates haul trucks smoothly along curved pit ramps with directional route flow.
+
+6
+00:01:00,029 --> 00:01:10,697
+Dispatchers can customize map layers, road colors, lane widths, and presets on the fly.
+
+7
+00:01:10,701 --> 00:01:22,095
+Active Fleet Assignments tracks real-time truck speeds, headings, road segments, and assigned shovels.
+
+8
+00:01:22,100 --> 00:01:34,240
+Haul Truck Fleet manages payload capacities, speed limits, locations, bulk CSV imports, and status.
+
+9
+00:01:34,244 --> 00:01:44,962
+Excavator & Shovel Fleet monitors loading rates, maximum queue limits, and projected shovel wait times.
+
+10
+00:01:44,964 --> 00:01:57,290
+Shift Allocation balances active haul trucks across shovels while enforcing crusher grade and queue limits.
+
+11
+00:01:57,293 --> 00:02:08,358
+Calculating shift allocation generates optimal truck-to-shovel assignments in milliseconds.
+
+12
+00:02:08,361 --> 00:02:19,136
+Traffic & Intersection Control oversees segment congestion, road closures, and timed passage windows.
+
+13
+00:02:19,139 --> 00:02:30,493
+Haul Route Planning evaluates ramp-grade and congestion-aware paths between any two mine locations.
+
+14
+00:02:30,496 --> 00:02:41,500
+Route calculation returns total distance, expected travel time, traffic delay, and waypoint sequence.
+
+15
+00:02:41,503 --> 00:02:52,924
+Incident & Disruption Center logs shovel faults, truck breakdowns, road closures, and heavy traffic.
+
+16
+00:02:52,928 --> 00:03:06,016
+Reporting a fault on shovel EX-01 immediately triggers a targeted disruption response across the fleet.
+
+17
+00:03:06,031 --> 00:03:17,041
+Dispatch Reallocation isolates affected trucks while pinning unaffected haul cycles to prevent fleet churn.
+
+18
+00:03:17,045 --> 00:03:29,456
+Dispatch Review displays a clear Before vs. After diff card with churn count, pinned trucks, and wait impact.
+
+19
+00:03:29,459 --> 00:03:41,627
+Dispatcher approval updates active routes, reschedules intersections, and logs an auditable decision.
+
+20
+00:03:41,630 --> 00:03:52,492
+Fleet Stability & Dispatch Analytics tracks preserved assignments and truck distribution per shovel.
+
+21
+00:03:52,496 --> 00:04:03,953
+Shift Reports exports CSV and PDF summaries and compares full-fleet resets against stability-preserving dispatch.
+
+22
+00:04:03,956 --> 00:04:15,561
+Dispatch Priority Weights tunes travel, queue wait, fuel, stability, and congestion weights with version control.
+
+23
+00:04:15,565 --> 00:04:28,694
+Operational Activity Log maintains a complete, tamper-evident record of every dispatch and approval action.
+
+24
+00:04:28,697 --> 00:04:41,697
+Signing in as an operator opens the In-Cab Driver Portal with live route guidance and proximity alerts.
+
+25
+00:04:41,700 --> 00:04:55,814
+Drivers view their live haul map, turn-by-turn steps, intersection schedules, and nearby trucks — with offline caching.
